@@ -23,8 +23,12 @@ mkdir -p "$out"
 
 # Native Windows programs need Windows paths; elsewhere paths pass unchanged.
 native() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
-# Compare text, ignoring CR and leading / trailing blank lines.
-norm() { tr -d '\r' < "$1" | sed -e '/./,$!d' | sed -e :a -e '/^\n*$/{$d;N;ba}'; }
+# Compare text, ignoring CR and leading / trailing empty lines. Plain awk: the
+# same on GNU and BSD (macOS) systems, where a GNU sed script came out empty.
+norm() {
+    tr -d '\r' < "$1" | awk '/./ { s = 1 } s { b[++n] = $0 }
+        END { while (n > 0 && b[n] == "") n--; for (i = 1; i <= n; i++) print b[i] }'
+}
 
 pass=0; fail=0
 # name  source  goal-to-append  expect(eq|note)  flags
