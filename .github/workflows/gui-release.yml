@@ -71,12 +71,11 @@ jobs:
           export OSTYPE=msys
           export NMZ_PREFIX="$PWD/local"
           ./install_scripts_opt/install_nmz_nauty.sh
-          # FLINT's static build merges objects with "ld -r", which clang's
-          # linker (lld, COFF) does not support; on Windows ARM the MSYS2 FLINT
-          # package is used instead of the pinned 3.3.1 (run 50631251503).
-          if [ "$MSYSTEM" != CLANGARM64 ]; then
-            ./install_scripts_opt/install_nmz_flint.sh
-          fi
+          # The pinned FLINT 3.3.1 on every platform: e-antic 2.1.0 does not
+          # compile against the newer MSYS2 FLINT (conflicting declarations,
+          # run 50690020174). On Windows ARM the script replaces FLINT's
+          # "ld -r" object merge, which clang's linker lacks.
+          ./install_scripts_opt/install_nmz_flint.sh
           ./install_scripts_opt/install_nmz_e-antic.sh
           ./install_scripts_opt/install_nmz_cocoa.sh
 

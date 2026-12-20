@@ -35,6 +35,16 @@ if [ ! -d flint-${FLINT_VERSION} ]; then
     tar -xvf flint-${FLINT_VERSION}.tar.gz
 fi
 cd flint-${FLINT_VERSION}
+# MSYS2 clang environments (Windows on ARM): FLINT merges each directory's
+# objects with "ld -r", which the clang linker (lld, COFF) does not support.
+# Build one archive per directory instead and collect their members with
+# llvm-ar's quick append "L"; duplicate member names across directories are
+# kept, as the merged objects kept them.
+if [ "$OSTYPE" == "msys" ] && [[ "$MSYSTEM" == CLANG* ]] && grep -q 'LD) -r' Makefile.in; then
+    sed -i -e 's|@\$(LD) -r \$(\$(1)_OBJS) -o \$(BUILD_DIR)/\$(1)_merged\.o|@$(AR) rcs $(BUILD_DIR)/$(1)_merged.o $($(1)_OBJS)|' \
+           -e 's|@\$(AR) rcs \$(FLINT_DIR)/\$(FLINT_LIB_STATIC) \$(MERGED_OBJS)|@rm -f $(FLINT_DIR)/$(FLINT_LIB_STATIC) \&\& $(AR) qcL $(FLINT_DIR)/$(FLINT_LIB_STATIC) $(MERGED_OBJS) \&\& $(AR) s $(FLINT_DIR)/$(FLINT_LIB_STATIC)|' \
+           Makefile.in
+fi
 if [ ! -f Makefile ]; then
     ./configure ${CONFIGURE_FLAGS} CFLAGS="${FLINT_CFLAGS}"
 fi
