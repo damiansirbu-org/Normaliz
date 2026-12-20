@@ -71,7 +71,12 @@ jobs:
           export OSTYPE=msys
           export NMZ_PREFIX="$PWD/local"
           ./install_scripts_opt/install_nmz_nauty.sh
-          ./install_scripts_opt/install_nmz_flint.sh
+          # FLINT's static build merges objects with "ld -r", which clang's
+          # linker (lld, COFF) does not support; on Windows ARM the MSYS2 FLINT
+          # package is used instead of the pinned 3.3.1 (run 50631251503).
+          if [ "$MSYSTEM" != CLANGARM64 ]; then
+            ./install_scripts_opt/install_nmz_flint.sh
+          fi
           ./install_scripts_opt/install_nmz_e-antic.sh
           ./install_scripts_opt/install_nmz_cocoa.sh
 
@@ -240,15 +245,30 @@ jobs:
         include:
           - arch: arm64
             runner: macos-latest
+            qt: brew
+          # Homebrew could not install Qt on the Intel runner (a Qt dependency
+          # failed to download, then the Qt install aborted; run 50631251503), so
+          # the Intel job takes the official Qt binaries.
           - arch: x86_64
             runner: macos-15-intel
+            qt: official
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install Qt (official binaries)
+        if: matrix.qt == 'official'
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          host: 'mac'
+          target: 'desktop'
+          arch: 'clang_64'
+
       - name: Install dependencies
         run: |
-          brew install qt gmp mpfr boost cmake ninja
+          if [ "${{ matrix.qt }}" = brew ]; then brew install qt; fi
+          brew install gmp mpfr boost cmake ninja
           # Homebrew (Apple Silicon: /opt/homebrew) is not on the default compiler
           # search path; expose its headers/libs (gmp, mpfr, boost) to all steps.
           # FLINT is NOT brewed on purpose: the pinned FLINT 3.3.1 is built into
@@ -288,13 +308,13 @@ jobs:
       - name: Build GUI
         run: |
           cd gui
-          cmake -G Ninja -B build -DCMAKE_PREFIX_PATH="$(brew --prefix qt)"
+          cmake -G Ninja -B build -DCMAKE_PREFIX_PATH="${QT_ROOT_DIR:-$(brew --prefix qt)}"
           cmake --build build
 
       - name: Package (.dmg via macdeployqt)
         run: |
           cd gui/build
-          "$(brew --prefix qt)/bin/macdeployqt" normaliz-gui.app -dmg
+          "${QT_ROOT_DIR:-$(brew --prefix qt)}/bin/macdeployqt" normaliz-gui.app -dmg
 
       - name: Test the app bundle (parity against references + screenshots)
         run: |
