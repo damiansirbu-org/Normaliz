@@ -59,11 +59,16 @@ target_include_directories(normaliz-gui PRIVATE
 # NMZ_NAUTY) references nauty symbols, so the GUI must link it too.
 # CI on all three platforms: nauty is built by install_scripts_opt/install_nmz_nauty.sh
 # into <repo>/local (= OPT_LIB_ROOT = source/../local, where the classic Makefile
-# links from); MSYS2 no longer ships a nauty package. An older system nauty under
-# CMAKE_PREFIX_PATH is still accepted. NORMALIZ_SRC is <repo>/source, so its
-# parent is the repo root.
+# links from); MSYS2 no longer ships a nauty package. NORMALIZ_SRC is
+# <repo>/source, so its parent is the repo root.
+# The <repo>/local nauty is the one libnormaliz was compiled against, so it is
+# searched first and alone: a different system nauty aborts at runtime with
+# "nauty.c version mismatch" (seen with nauty 2.9.1 headers and an older MSYS2
+# library). A system nauty is the fallback when <repo>/local has none.
 find_library(NAUTY_LIB NAMES nauty
-    PATHS "${CMAKE_PREFIX_PATH}/lib" "${NORMALIZ_SRC}/../local/lib")
+    PATHS "${NORMALIZ_SRC}/../local/lib" NO_DEFAULT_PATH)
+find_library(NAUTY_LIB NAMES nauty
+    PATHS "${CMAKE_PREFIX_PATH}/lib")
 if(NOT NAUTY_LIB)
     message(FATAL_ERROR
         "nauty not found. Build it with install_scripts_opt/install_nmz_nauty.sh "
