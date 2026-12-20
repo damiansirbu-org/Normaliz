@@ -26,6 +26,19 @@ note).
 - Follows the CLI's new API: `renf_class_ptr`, boolean input parameters
   (`setBoolParams`) and `Cone::setProjectName`.
 
+### Platforms and testing
+- Six installers per push: Windows, Linux and macOS, each on x64 and ARM.
+  Windows builds in MSYS2 UCRT64 (x64) and CLANGARM64 (ARM): MSYS2 is retiring
+  MINGW64 and has dropped nauty, FLINT and Boost from it.
+- Every CI job tests what it ships before packaging: `gui/test/parity.sh` runs
+  26 cases through the Run worker against stored references (and the CLI of
+  the same build where the job has one) and saves screenshots of every tab.
+- The Linux x64 AppImage is built on Ubuntu 24.04: built on ubuntu-latest
+  (26.04) it required glibc 2.43 and did not start on Ubuntu 24.04 LTS. It
+  needs glibc 2.39+ and the system OpenGL library (`libopengl0`).
+- `download.sh` no longer requires `shasum`; the MSYS2 clang environments use
+  clang for the optional libraries.
+
 ### Changed
 - Layout as in jNormaliz: one tabbed panel Input | Output | Console | Options;
   the goal panel sits beside the editor in the Input tab (collapsible). Run /
