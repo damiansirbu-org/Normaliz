@@ -54,6 +54,9 @@ if [ ! -f configuration/autoconf.mk ]; then
 		./configure --threadsafe-hack --only-cocoalib ${COCOA_CONFIGURE_FLAGS}
 	else ## because of old version
 		./configure --threadsafe-hack --no-boost ${COCOA_CONFIGURE_FLAGS}
+		# CoCoA's configure sets CXXFLAGS itself; the static normaliz link needs
+		# GMP without dllimport (see common.sh).
+		sed -i 's/^CXXFLAGS=.*/& -DGMP_STATICLIB/' configuration/autoconf.mk
 	fi
 fi
 make library -j4

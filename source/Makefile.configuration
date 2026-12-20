@@ -48,6 +48,7 @@ ifneq ($(MSYS_NATIVE),)
   $(info MSYS detected, only static build possible)
   NMZ_DEVELOP=no
   CXXFLAGS += -static # only static possible
+  CXXFLAGS += -DGMP_STATICLIB # static GMP: no dllimport (UCRT64's gmp.h)
   ifeq ($(filter CLANG64 CLANGARM64,$(MSYSTEM)),)
     CXXFLAGS += -mnop-fun-dllimport # gcc only
   else

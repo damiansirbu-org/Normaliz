@@ -27,6 +27,11 @@ if [ "$OSTYPE" == "msys" ]; then
 	# sets MINGW_PREFIX in every native shell. cygpath turns a Windows-style value
 	# into the POSIX path configure expects.
 	export MSYS_STANDARD_LOC=$(cygpath -u "${MINGW_PREFIX:-/mingw64}")
+	# Everything linked into the static normaliz executable must not expect the
+	# GMP DLL: UCRT64's gmp.h declares GMP functions dllimport unless
+	# GMP_STATICLIB is set (link errors on __imp___gmp_*, run 50631251503).
+	export CPPFLAGS="${CPPFLAGS} -DGMP_STATICLIB"
+	export FLINT_CFLAGS="${FLINT_CFLAGS:--O2 -g} -DGMP_STATICLIB"
 	# The clang environments (CLANGARM64 = Windows on ARM) ship no gcc / g++.
 	if [ "x$NMZ_COMPILER" = x ] && [[ "$MSYSTEM" == CLANG* ]]; then
 		export CXX=clang++
