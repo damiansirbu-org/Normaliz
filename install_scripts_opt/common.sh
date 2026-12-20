@@ -27,6 +27,11 @@ if [ "$OSTYPE" == "msys" ]; then
 	# sets MINGW_PREFIX in every native shell. cygpath turns a Windows-style value
 	# into the POSIX path configure expects.
 	export MSYS_STANDARD_LOC=$(cygpath -u "${MINGW_PREFIX:-/mingw64}")
+	# The clang environments (CLANGARM64 = Windows on ARM) ship no gcc / g++.
+	if [ "x$NMZ_COMPILER" = x ] && [[ "$MSYSTEM" == CLANG* ]]; then
+		export CXX=clang++
+		export CC=clang
+	fi
 fi
 
 if [ "x$NMZ_PREFIX" != x ]; then
