@@ -57,16 +57,17 @@ target_include_directories(normaliz-gui PRIVATE
 
 # nauty provides the graph-automorphism engine. libnormaliz (built non-NAKED with
 # NMZ_NAUTY) references nauty symbols, so the GUI must link it too.
-# Windows/MSYS2: nauty is a system package under CMAKE_PREFIX_PATH (/mingw64).
-# Linux/macOS CI: nauty is built by install_scripts_opt/install_nmz_nauty.sh into
-# <repo>/local (= OPT_LIB_ROOT = source/../local, where the classic Makefile links
-# from). NORMALIZ_SRC is <repo>/source, so its parent is the repo root.
+# CI on all three platforms: nauty is built by install_scripts_opt/install_nmz_nauty.sh
+# into <repo>/local (= OPT_LIB_ROOT = source/../local, where the classic Makefile
+# links from); MSYS2 no longer ships a nauty package. An older system nauty under
+# CMAKE_PREFIX_PATH is still accepted. NORMALIZ_SRC is <repo>/source, so its
+# parent is the repo root.
 find_library(NAUTY_LIB NAMES nauty
     PATHS "${CMAKE_PREFIX_PATH}/lib" "${NORMALIZ_SRC}/../local/lib")
 if(NOT NAUTY_LIB)
     message(FATAL_ERROR
-        "nauty not found. Install it (MSYS2: pacman -S mingw-w64-x86_64-nauty; "
-        "Debian: libnauty2-dev; brew: nauty) or rebuild libnormaliz with NAUTY=no.")
+        "nauty not found. Build it with install_scripts_opt/install_nmz_nauty.sh "
+        "(NMZ_PREFIX=<repo>/local) or rebuild libnormaliz with NAUTY=no.")
 endif()
 
 # e-antic (algebraic / renf) and its FLINT chain, built into <repo>/local by
