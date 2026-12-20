@@ -1,0 +1,8 @@
+amb_space 4
+polytope 3
+1 0 0
+0 1 0
+0 0 1
+polynomial
+x[1]*x[2]*x[3];
+Integral

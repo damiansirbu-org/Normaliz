@@ -98,6 +98,19 @@ jobs:
           done
           strip ../dist/normaliz-gui.exe
 
+      - name: Test the bundle (GUI vs CLI parity + screenshots)
+        run: |
+          # The shipped dist/ bundle against the CLI of this build and the
+          # references in gui/test/expected; non-zero exit = failed cases.
+          SHOTS="$PWD/test-results/shots" PARITY_OUT="$PWD/test-results/parity" \
+            bash gui/test/parity.sh gui/dist/normaliz-gui.exe source/normaliz.exe
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-windows-${{ matrix.arch }}
+          path: test-results/
+
       - name: Build installer (NSIS)
         run: |
           cd gui/installer
@@ -193,6 +206,21 @@ jobs:
             --plugin qt \
             --output appimage
 
+      - name: Test the AppImage (GUI vs CLI parity + screenshots)
+        run: |
+          # The shipped AppImage under a virtual display (xvfb), against the CLI
+          # of this build and the references in gui/test/expected.
+          sudo apt-get install -y xvfb libxcb-cursor0
+          app="$(ls "$PWD"/gui/Normaliz*.AppImage)"
+          SHOTS="$PWD/test-results/shots" PARITY_OUT="$PWD/test-results/parity" \
+            xvfb-run -a bash gui/test/parity.sh "$app" source/normaliz
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-linux-${{ matrix.arch }}
+          path: test-results/
+
       - uses: actions/upload-artifact@v4
         with:
           name: normaliz-gui-linux-${{ matrix.arch }}-appimage
@@ -260,6 +288,19 @@ jobs:
         run: |
           cd gui/build
           "$(brew --prefix qt)/bin/macdeployqt" normaliz-gui.app -dmg
+
+      - name: Test the app bundle (parity against references + screenshots)
+        run: |
+          # The .app as macdeployqt bundled it. This job builds only the library
+          # (no CLI), so the GUI is checked against gui/test/expected alone.
+          SHOTS="$PWD/test-results/shots" PARITY_OUT="$PWD/test-results/parity" \
+            bash gui/test/parity.sh "$PWD/gui/build/normaliz-gui.app/Contents/MacOS/normaliz-gui"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-macos-${{ matrix.arch }}
+          path: test-results/
 
       - uses: actions/upload-artifact@v4
         with:
