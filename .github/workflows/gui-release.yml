@@ -9,6 +9,7 @@ name: GUI release (Windows installer + Linux AppImage + macOS dmg)
 on:
   push:
     branches: [ gui, windows-ci ]
+    paths-ignore: [ '**/*.md' ]   # a documentation-only push does not rebuild six installers
   workflow_dispatch:
 
 jobs:
