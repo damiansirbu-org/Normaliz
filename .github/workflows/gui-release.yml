@@ -39,9 +39,9 @@ jobs:
             mingw-w64-x86_64-boost
             diffutils
 
-      - name: Build FLINT 3.0.1 + e-antic + CoCoALib (algebraic / integrals)
+      - name: Build FLINT 3.3.1 + e-antic + CoCoALib (algebraic / integrals)
         run: |
-          # Pinned FLINT 3.0.1 + e-antic 2.0.2 + CoCoALib into <repo>/local.
+          # Pinned FLINT 3.3.1 + e-antic 2.1.0 + CoCoALib into <repo>/local.
           # FLINT uses the MSYS2 mpfr; e-antic and CoCoA link statically.
           # OSTYPE=msys is forced: the setup-msys2 shell does not set it, so
           # common.sh would otherwise add ELF-only LDFLAGS (--enable-new-dtags,
@@ -113,9 +113,9 @@ jobs:
           export NMZ_PREFIX="$PWD/local"
           ./install_scripts_opt/install_nmz_nauty.sh
 
-      - name: Build MPFR + FLINT 3.0.1 + e-antic + CoCoALib (algebraic / integrals)
+      - name: Build MPFR + FLINT 3.3.1 + e-antic + CoCoALib (algebraic / integrals)
         run: |
-          # Pinned mpfr 4.2.1 -> FLINT 3.0.1 -> e-antic 2.0.2 + CoCoALib into
+          # Pinned mpfr 4.2.2 -> FLINT 3.3.1 -> e-antic 2.1.0 + CoCoALib into
           # <repo>/local. e-antic and CoCoA are linked statically into the GUI, so
           # the AppImage needs no extra .so bundled.
           export NMZ_PREFIX="$PWD/local"
@@ -183,7 +183,7 @@ jobs:
           brew install qt gmp mpfr boost cmake ninja
           # Homebrew (Apple Silicon: /opt/homebrew) is not on the default compiler
           # search path; expose its headers/libs (gmp, mpfr, boost) to all steps.
-          # FLINT is NOT brewed on purpose: the pinned FLINT 3.0.1 is built into
+          # FLINT is NOT brewed on purpose: the pinned FLINT 3.3.1 is built into
           # <repo>/local and e-antic links it statically here; a system FLINT (3.x)
           # on the global CPATH would shadow the pinned headers. (On Windows the
           # MSYS2 flint package is kept: e-antic there builds as a shared DLL and
@@ -197,9 +197,9 @@ jobs:
           export NMZ_PREFIX="$PWD/local"
           ./install_scripts_opt/install_nmz_nauty.sh
 
-      - name: Build MPFR + FLINT 3.0.1 + e-antic + CoCoALib (algebraic / integrals)
+      - name: Build MPFR + FLINT 3.3.1 + e-antic + CoCoALib (algebraic / integrals)
         run: |
-          # Pinned mpfr 4.2.1 -> FLINT 3.0.1 -> e-antic 2.0.2 + CoCoALib into
+          # Pinned mpfr 4.2.2 -> FLINT 3.3.1 -> e-antic 2.1.0 + CoCoALib into
           # <repo>/local; e-antic and CoCoA are linked statically into the GUI so
           # the .dmg needs no extra dylib.
           export NMZ_PREFIX="$PWD/local"

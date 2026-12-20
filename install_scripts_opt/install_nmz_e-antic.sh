@@ -51,6 +51,13 @@ if [ ! -d e-antic-${E_ANTIC_VERSION} ]; then
 		for f in $(grep -rl fmpz_poly_randtest_irreducible .); do
 			sed -i s/fmpz_poly_randtest_irreducible/fmpz_poly_randtest_irreducible_eantic/g "$f"
 		done
+		# e-antic 2.1.0 instantiates ternop_primitive with long / unsigned long for
+		# renf_elem_{add,sub}mul_{si,ui}, which take FLINT's slong / ulong. On 64-bit
+		# Windows (LLP64) long is 32 bit and slong is long long, so the C++ wrapper
+		# does not compile; use FLINT's own types (identical on LP64 platforms).
+		sed -i -e 's/ternop_primitive<long, renf_elem_\(add\|sub\)mul_si>/ternop_primitive<slong, renf_elem_\1mul_si>/' \
+		       -e 's/ternop_primitive<unsigned long, renf_elem_\(add\|sub\)mul_ui>/ternop_primitive<ulong, renf_elem_\1mul_ui>/' \
+		       srcxx/renf_elem_class.cpp
 	fi
 	cd ../..
 fi

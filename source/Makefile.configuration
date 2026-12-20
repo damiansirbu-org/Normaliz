@@ -29,7 +29,7 @@ FLINTLIB = -lflint
 ifeq ($(NMZ_DEBUG),yes)
 	CXXFLAGS += -g3 -DNMZ_DEBUG
 else
-  CXXFLAGS += -O3  -march=znver3
+  CXXFLAGS += -O3  # gui branch: upstream's -march=znver3 dropped - the GUI installers must run on any x86-64 CPU and build on arm64 macOS
 endif
 
 ifeq ($(NMZ_32),yes)
