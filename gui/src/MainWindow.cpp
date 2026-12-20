@@ -40,6 +40,13 @@
 #include <QTemporaryDir>
 #include <QDir>
 #include <QFileInfoList>
+#include <QSplitter>
+#include <QSettings>
+#include <QDateTime>
+#include <QEvent>
+#include <QWheelEvent>
+#include <QScrollBar>
+#include <QTextCursor>
 #include <QtConcurrent>
 
 #include <sstream>
@@ -49,10 +56,19 @@
 #include <map>
 #include <iostream>
 #include <algorithm>
+#include <mutex>
+#include <memory>
+#include <streambuf>
 #ifdef _OPENMP
 #include <omp.h>
 #endif
 
+// FLINT >= 3.1 (pulled in through e-antic) declares `typedef mp_limb_t ulong`,
+// which is unsigned long long on 64-bit Windows, while Qt declares
+// `typedef unsigned long ulong`: the two clash in this file. Rename FLINT's for
+// the duration of the engine headers; types (and so linking) are unchanged, and
+// on LP64 platforms both were the same type anyway.
+#define ulong flint_ulong
 #include "libnormaliz/cone.h"
 #include "libnormaliz/input.h"
 #include "libnormaliz/input_type.h"
@@ -60,6 +76,7 @@
 #include "libnormaliz/HilbertSeries.h"
 #include "libnormaliz/normaliz_exception.h"
 #include "libnormaliz/general.h"
+#undef ulong
 
 #if defined(_WIN32)
 #  ifndef WIN32_LEAN_AND_MEAN
@@ -81,12 +98,53 @@ using namespace libnormaliz;
 #  define NMZ_GUI_VERSION "dev"
 #endif
 
+// Text the worker has logged but the Console tab has not shown yet. The worker
+// appends under the mutex; the GUI thread drains it on its 100 ms tick, so the
+// log appears while the computation runs (as jNormaliz's console did), and a
+// flood of lines costs one widget update per tick, not one per line.
+struct LiveLog {
+    std::mutex m;
+    std::string pending;
+};
+
 namespace {
 
-// RAII: send libnormaliz verbose output to a buffer for the Console tab, and
+// Stream buffer behind the engine's verbose and error streams: keeps the whole
+// log (for Result.console and the headless hooks) and forwards every byte to the
+// LiveLog. Locked because libnormaliz may write from OpenMP threads.
+class LogBuf : public std::streambuf {
+public:
+    explicit LogBuf(std::shared_ptr<LiveLog> live) : live_(std::move(live)) {}
+    std::string all() { std::lock_guard<std::mutex> g(m_); return all_; }
+protected:
+    int overflow(int c) override {
+        if (c != traits_type::eof()) {
+            const char ch = static_cast<char>(c);
+            xsputn(&ch, 1);
+        }
+        return c;
+    }
+    std::streamsize xsputn(const char* s, std::streamsize n) override {
+        std::lock_guard<std::mutex> g(m_);
+        all_.append(s, static_cast<size_t>(n));
+        if (live_) {
+            std::lock_guard<std::mutex> lg(live_->m);
+            live_->pending.append(s, static_cast<size_t>(n));
+        }
+        return n;
+    }
+private:
+    std::mutex m_;
+    std::string all_;
+    std::shared_ptr<LiveLog> live_;
+};
+
+// RAII: send libnormaliz verbose and error output to the Console log, and
 // restore the previous state (even on exception) so no dangling stream remains.
-// The error stream is captured too: the engine prints "ERROR: ..." details to
-// errorOutput() before throwing, and this app has no console to show cerr.
+// Must be in place BEFORE the Cone is constructed: a Cone copies the global
+// verbose flag in its constructor (cone.cpp:2169), so a Cone built earlier runs
+// silent. The error stream is captured too: the engine prints "ERROR: ..."
+// details to errorOutput() before throwing, and this app has no console for cerr.
 struct VerboseCapture {
     bool old_;
     explicit VerboseCapture(std::ostream& s) {
@@ -121,39 +179,101 @@ QString processMemoryText() {
 #endif
 }
 
-// The computation goals offered as checkboxes in the UI. Each maps a checkbox to
-// a ConeProperty; the worker adds them to compute(). This is a convenience subset
-// - any ConeProperty can also be requested by typing its name in the .in editor.
-// Results are rendered in full by renderFullOutput(), so no per-goal formatter is
-// needed; add a row here only to surface a goal as a checkbox.
-struct GoalDef { ConeProperty::Enum prop; const char* label; bool byDefault; };
+// The computation goals offered as checkboxes in the UI, grouped as in the
+// Normaliz manual (section 5.2). Each row becomes the flag --<ConeProperty name>.
+// None is pre-ticked: with no goal at all (none ticked, none in the .in) the
+// engine applies its own DefaultMode, exactly as the CLI does (normaliz.cpp:408,
+// options.cpp:507). This is a convenience subset - any ConeProperty can also be
+// requested by typing its name in the .in editor. Results are rendered in full by
+// renderFullOutput(), so no per-goal formatter is needed.
+struct GoalDef { ConeProperty::Enum prop; const char* label; const char* group; };
 const std::vector<GoalDef>& goalTable() {
     static const std::vector<GoalDef> t = {
-        {ConeProperty::HilbertBasis,        "Hilbert basis",         true},
-        {ConeProperty::ExtremeRays,         "Extreme rays",          false},
-        {ConeProperty::SupportHyperplanes,  "Support hyperplanes",   false},
-        {ConeProperty::ModuleGenerators,    "Module generators",     false},
-        {ConeProperty::Deg1Elements,        "Degree-1 elements",     false},
-        {ConeProperty::MaximalSubspace,     "Maximal subspace",      false},
-        {ConeProperty::HilbertSeries,       "Hilbert series",        false},
-        {ConeProperty::EhrhartSeries,       "Ehrhart series",        false},
-        {ConeProperty::Multiplicity,        "Multiplicity",          false},
-        {ConeProperty::Volume,              "Volume",                false},
-        {ConeProperty::NumberLatticePoints, "Lattice points",        false},
-        {ConeProperty::TriangulationSize,   "Triangulation size",    false},
-        {ConeProperty::ClassGroup,          "Class group",           false},
-        {ConeProperty::Grading,             "Grading",               false},
-        {ConeProperty::Dehomogenization,    "Dehomogenization",      false},
-        {ConeProperty::Rank,                "Rank",                  false},
-        {ConeProperty::EmbeddingDim,        "Embedding dimension",   false},
-        {ConeProperty::RecessionRank,       "Recession rank",        false},
-        {ConeProperty::IsPointed,           "Is pointed",            false},
-        {ConeProperty::IsGorenstein,        "Is Gorenstein",         false},
-        {ConeProperty::IsDeg1ExtremeRays,   "Deg-1 extreme rays",    false},
-        {ConeProperty::Automorphisms,       "Automorphism group",    false},
-        {ConeProperty::Integral,            "Integral (of polynomial)", false},
-        {ConeProperty::VirtualMultiplicity, "Virtual multiplicity",  false},
-        {ConeProperty::WeightedEhrhartSeries, "Weighted Ehrhart series", false},
+        {ConeProperty::DefaultMode,         "Default goals (DefaultMode)", "Default"},
+        {ConeProperty::Rank,                "Rank",                  "Lattice data"},
+        {ConeProperty::EmbeddingDim,        "Embedding dimension",   "Lattice data"},
+        {ConeProperty::Grading,             "Grading",               "Lattice data"},
+        {ConeProperty::Dehomogenization,    "Dehomogenization",      "Lattice data"},
+        {ConeProperty::RecessionRank,       "Recession rank",        "Lattice data"},
+        {ConeProperty::SupportHyperplanes,  "Support hyperplanes",   "Support hyperplanes and extreme rays"},
+        {ConeProperty::ExtremeRays,         "Extreme rays",          "Support hyperplanes and extreme rays"},
+        {ConeProperty::MaximalSubspace,     "Maximal subspace",      "Support hyperplanes and extreme rays"},
+        {ConeProperty::HilbertBasis,        "Hilbert basis",         "Hilbert basis and lattice points"},
+        {ConeProperty::ModuleGenerators,    "Module generators",     "Hilbert basis and lattice points"},
+        {ConeProperty::Deg1Elements,        "Degree-1 elements",     "Hilbert basis and lattice points"},
+        {ConeProperty::LatticePoints,       "Lattice points",        "Hilbert basis and lattice points"},
+        {ConeProperty::NumberLatticePoints, "Number of lattice points", "Hilbert basis and lattice points"},
+        {ConeProperty::HilbertSeries,       "Hilbert series",        "Enumerative data"},
+        {ConeProperty::EhrhartSeries,       "Ehrhart series",        "Enumerative data"},
+        {ConeProperty::Multiplicity,        "Multiplicity",          "Enumerative data"},
+        {ConeProperty::Volume,              "Volume",                "Enumerative data"},
+        {ConeProperty::ClassGroup,          "Class group",           "Class group"},
+        {ConeProperty::TriangulationSize,   "Triangulation size",    "Triangulation"},
+        {ConeProperty::Automorphisms,       "Automorphism group",    "Automorphism groups"},
+        {ConeProperty::Integral,            "Integral (of polynomial)", "Weighted Ehrhart series and integrals"},
+        {ConeProperty::VirtualMultiplicity, "Virtual multiplicity",  "Weighted Ehrhart series and integrals"},
+        {ConeProperty::WeightedEhrhartSeries, "Weighted Ehrhart series", "Weighted Ehrhart series and integrals"},
+        {ConeProperty::IsPointed,           "Is pointed",            "Boolean goals"},
+        {ConeProperty::IsGorenstein,        "Is Gorenstein",         "Boolean goals"},
+        {ConeProperty::IsDeg1ExtremeRays,   "Deg-1 extreme rays",    "Boolean goals"},
+    };
+    return t;
+}
+
+// The main algorithm (toolbar). At most one of these may be set
+// (cone_property.cpp:974-986); "Automatic" leaves the choice to Normaliz.
+struct AlgoDef { const char* label; const char* prop; const char* tip; };
+const std::vector<AlgoDef>& algoTable() {
+    static const std::vector<AlgoDef> t = {
+        {"Automatic", "", "Normaliz chooses the algorithm from the input"},
+        {"Primal (-P)", "PrimalMode", "Triangulation-based primal algorithm; blocks the dual algorithm"},
+        {"Dual (-d)", "DualMode", "Dual algorithm (pair completion), usually better for constraint input; "
+                                  "includes Hilbert basis unless degree-1 elements are asked for"},
+        {"Project-and-lift (-j)", "Projection", "Project-and-lift for lattice points in polytopes "
+                                                "(the default choice for that task)"},
+        {"Project-and-lift, floating point (-J)", "ProjectionFloat",
+         "Project-and-lift with floating point arithmetic"},
+        {"Approximation (-r)", "Approximate", "Approximation of rational polytopes followed by triangulation"},
+    };
+    return t;
+}
+
+// Algorithmic variants Normaliz lets the user force or block (manual 5.4).
+// Options tab, one Automatic / Force / Block box each.
+struct VariantDef { const char* label; const char* force; const char* block; const char* tip; };
+const std::vector<VariantDef>& variantTable() {
+    static const std::vector<VariantDef> t = {
+        {"Bottom decomposition", "BottomDecomposition", "NoBottomDec",
+         "-b / -o: optimal triangulation by bottom decomposition in the primal algorithm (manual 5.4.3)"},
+        {"Descent in the face lattice", "Descent", "NoDescent",
+         "-F: multiplicity / volume by descent in the face lattice (manual 5.4.4)"},
+        {"Signed decomposition", "SignedDec", "NoSignedDec",
+         "Multiplicity / volume / integral by signed decomposition (manual 5.4.4)"},
+        {"Symmetrization", "Symmetrize", "NoSymmetrization",
+         "-Y: multiplicity / Hilbert series via symmetrization (manual 5.4.5)"},
+    };
+    return t;
+}
+
+// Single on/off algorithmic options (manual 5.3, 5.4). Options tab checkboxes.
+struct FlagDef { const char* prop; const char* label; const char* tip; };
+const std::vector<FlagDef>& flagTable() {
+    static const std::vector<FlagDef> t = {
+        {"KeepOrder", "Keep input order (-k)",
+         "Insert generators / inequalities in input order; also blocks bottom decomposition (manual 5.4.3)"},
+        {"NoProjection", "Block project-and-lift", "Do not use project-and-lift for lattice points (manual 5.4.2)"},
+        {"NoLLL", "No LLL reduction", "Project-and-lift without LLL reduced coordinates (manual 5.4.2)"},
+        {"NoRelax", "No relaxation", "Project-and-lift without relaxation (manual 5.4.2)"},
+        {"NoCoarseProjection", "No coarse projection", "Block coarse projection for positive systems (manual 5.4.2)"},
+        {"NoPatching", "No patching", "Block the patching variant of project-and-lift (manual 5.4.2)"},
+        {"NoSubdivision", "No subdivision of simplicial cones", "Block subdivision (manual 5.4.6)"},
+        {"ExploitIsosMult", "Exploit isomorphism types (with Descent)",
+         "Descent using isomorphism types of faces (manual 5.4.4)"},
+        {"FixedPrecision", "Fixed precision (signed decomposition)",
+         "Fixed precision for multiplicity / integral by signed decomposition (manual 5.4.4)"},
+        {"NoGradingDenom", "Keep the grading (no grading denominator)",
+         "Do not divide the grading by its denominator (manual 5.4.7)"},
+        {"GradingIsPositive", "Grading is positive", "The user guarantees the grading is positive (manual 5.4.7)"},
     };
     return t;
 }
@@ -168,6 +288,7 @@ bool renfApplicable(ConeProperty::Enum p) {
     ConeProperties one;
     one.set(p);
     std::ostringstream mute;   // the check prints the offender before throwing
+    std::ostream& prev = errorOutput();   // the Console log while a run captures it
     setErrorOutput(mute);
     bool ok = true;
     try {
@@ -175,7 +296,7 @@ bool renfApplicable(ConeProperty::Enum p) {
     } catch (const BadInputException&) {
         ok = false;
     }
-    setErrorOutput(std::cerr);
+    setErrorOutput(prev);
     return ok;
 }
 
@@ -237,14 +358,18 @@ void applyThreadLimit(int threads) {
 //    Triangulation, .aut for Automorphisms, .fac, .dec, fusion files, ...);
 //    they are appended to the text so the data is actually visible, and the
 //    directory (RAII) removes every file even if write_files throws.
+// The output-file choice of the Options tab (-f / -a) reaches Output through the
+// engine's own OptionsHandler::applyOutputOptions, as in normaliz.cpp:406. That
+// call requires a project name and names the writer after it (options.h:329-333),
+// so the worker creates the directory first and passes <dir>/result as the
+// project on the flag list (see runCompute).
 template <class Integer>
-std::string renderFullOutput(Cone<Integer>& cone, renf_class_shared nf) {
-    QTemporaryDir tmp;
-    if (!tmp.isValid())
-        return "Error: cannot create a temporary directory for rendering the result.";
-    const QString base = tmp.path() + "/result";
+std::string renderFullOutput(Cone<Integer>& cone, renf_class_ptr nf, OptionsHandler& options,
+                             const QString& dir) {
+    const QString base = dir + "/result";
     Output<Integer> Out;
     Out.set_name(std::string(base.toLocal8Bit().constData()));
+    options.applyOutputOptions(Out);   // sets the name to the same project base
     Out.set_write_out(true);
     Out.set_renf(nf);            // no-op when nf is null (rational input)
     Out.setCone(cone);
@@ -256,7 +381,7 @@ std::string renderFullOutput(Cone<Integer>& cone, renf_class_shared nf) {
         text = outFile.readAll().toStdString();
 
     // Side files (everything except result.out), e.g. the triangulation itself.
-    const QFileInfoList side = QDir(tmp.path()).entryInfoList(QDir::Files, QDir::Name);
+    const QFileInfoList side = QDir(dir).entryInfoList(QDir::Files, QDir::Name);
     for (const QFileInfo& fi : side) {
         if (fi.fileName() == "result.out")
             continue;
@@ -276,41 +401,59 @@ std::string renderFullOutput(Cone<Integer>& cone, renf_class_shared nf) {
 }  // namespace
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
-    auto* central = new QWidget(this);
-    auto* root = new QVBoxLayout(central);
-    root->setContentsMargins(16, 16, 16, 16);
-    root->setSpacing(12);
+    live_ = std::make_shared<LiveLog>();
 
-    auto* top = new QHBoxLayout();
-    top->setSpacing(12);
+    // One tabbed panel fills the window, as in jNormaliz: the user switches
+    // between Input, Output, Console and Options instead of seeing them crammed
+    // on one screen.
+    tabs_ = new QTabWidget();
+    tabs_->setDocumentMode(true);
 
-    auto* inputBox = new QGroupBox("Input (.in)");
-    auto* inLay = new QVBoxLayout(inputBox);
+    // Input tab: the .in editor and, beside it, the computation-goal panel. The
+    // splitter lets the goal panel be narrowed or collapsed to give the editor
+    // the whole tab.
     input_ = new QPlainTextEdit();
     input_->setPlainText("amb_space 2\ncone 2\n1 3\n2 1");
-    inLay->addWidget(input_);
-    top->addWidget(inputBox, 3);
 
-    auto* goalsBox = new QGroupBox("Computation goals");
-    auto* gLay = new QVBoxLayout(goalsBox);
+    auto* goalsPanel = new QWidget();
+    auto* gLay = new QVBoxLayout(goalsPanel);
+    gLay->setContentsMargins(8, 0, 0, 0);
+    auto* goalsLabel = new QLabel("Computation goals");
+    goalsLabel->setObjectName("sectionLabel");
+    gLay->addWidget(goalsLabel);
 
-    // The goal checkboxes live in a scroll area (there are many).
+    // The goal checkboxes live in a scroll area (there are many), under the
+    // group headings of the manual.
     auto* goalsScroll = new QScrollArea();
     goalsScroll->setWidgetResizable(true);
     goalsScroll->setFrameShape(QFrame::NoFrame);
-    goalsScroll->setMinimumHeight(240);
+    goalsScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto* goalsInner = new QWidget();
     auto* giLay = new QVBoxLayout(goalsInner);
     giLay->setContentsMargins(0, 0, 0, 0);
+    const char* lastGroup = nullptr;
     for (const GoalDef& gd : goalTable()) {
+        if (!lastGroup || std::string(lastGroup) != gd.group) {
+            auto* h = new QLabel(gd.group);
+            h->setObjectName("groupLabel");
+            h->setWordWrap(true);
+            QFont hf = h->font();
+            hf.setBold(true);
+            h->setFont(hf);
+            giLay->addWidget(h);
+            lastGroup = gd.group;
+        }
         auto* cb = new QCheckBox(gd.label);
-        cb->setChecked(gd.byDefault);
+        cb->setToolTip(QString("--%1").arg(QString::fromStdString(toString(gd.prop))));
         giLay->addWidget(cb);
         cbGoals_.push_back(cb);
     }
     giLay->addStretch();
     goalsScroll->setWidget(goalsInner);
     gLay->addWidget(goalsScroll, 1);
+    auto* goalsNote = new QLabel("No goal ticked and none in the input: Normaliz computes its default goals.");
+    goalsNote->setWordWrap(true);
+    gLay->addWidget(goalsNote);
 
     // Backend selector. Local (embedded libnormaliz) is the default and the only
     // implemented mode; Cloud (the distributed remote backend) is shown but
@@ -328,68 +471,36 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     gLay->addWidget(backendLocal_);
     gLay->addWidget(backendRemote_);
 
-    compute_ = new QPushButton("Compute");
-    compute_->setObjectName("compute");
-    gLay->addWidget(compute_);
-    stop_ = new QPushButton("Stop");
-    stop_->setEnabled(false);
-    gLay->addWidget(stop_);
-    top->addWidget(goalsBox, 2);
+    auto* split = new QSplitter(Qt::Horizontal);
+    split->addWidget(input_);
+    split->addWidget(goalsPanel);
+    split->setStretchFactor(0, 3);
+    split->setStretchFactor(1, 1);
+    split->setCollapsible(0, false);
+    goalsPanel->setMinimumWidth(240);
+    split->setSizes({580, 300});
 
-    root->addLayout(top, 3);
-
-    // Tabbed panel: Output / Console / Options.
-    tabs_ = new QTabWidget();
     output_ = new QPlainTextEdit();
     output_->setReadOnly(true);
     console_ = new QPlainTextEdit();
     console_->setReadOnly(true);
+    tabs_->addTab(split, "Input");
     tabs_->addTab(output_, "Output");
     tabs_->addTab(console_, "Console");
+    tabs_->addTab(buildOptionsTab(), "Options");
 
-    auto* optWidget = new QWidget();
-    auto* optForm = new QFormLayout(optWidget);
-    threadsSpin_ = new QSpinBox();
-    threadsSpin_->setRange(0, 256);
-    threadsSpin_->setValue(0);
-    threadsSpin_->setToolTip("Maximum parallel threads; 0 = automatic");
-    optForm->addRow("Max threads (0 = auto):", threadsSpin_);
-    fontSpin_ = new QSpinBox();
-    fontSpin_->setRange(8, 28);
-    fontSpin_->setValue(10);
-    optForm->addRow("Font size:", fontSpin_);
-    auto* optNote = new QLabel(
-        "The engine runs fully in process (libnormaliz with nauty, e-antic and "
-        "CoCoALib). Besides the checkboxes, any ConeProperty can be requested by "
-        "typing its name in the input editor; the complete Normaliz output is shown.");
-    optNote->setWordWrap(true);
-    optForm->addRow(optNote);
-    tabs_->addTab(optWidget, "Options");
-
-    root->addWidget(tabs_, 2);
-
+    auto* central = new QWidget(this);
+    auto* root = new QVBoxLayout(central);
+    root->setContentsMargins(8, 8, 8, 8);
+    root->addWidget(tabs_);
     setCentralWidget(central);
+
     buildMenu();
+    buildToolbar();
 
-    // Toolbar: run options, mapped to libnormaliz ConeProperty flags.
-    QToolBar* tb = addToolBar("Options");
-    tb->setMovable(false);
-    tb->addWidget(new QLabel(" Algorithm: "));
-    algoCombo_ = new QComboBox();
-    algoCombo_->addItems({"Default", "Primal", "Dual"});
-    algoCombo_->setToolTip("Compute algorithm (PrimalMode / DualMode)");
-    tb->addWidget(algoCombo_);
-    tb->addWidget(new QLabel("   Mode: "));
-    modeCombo_ = new QComboBox();
-    modeCombo_->addItems({"Goals only", "DefaultMode"});
-    modeCombo_->setToolTip("DefaultMode also computes Normaliz's default properties");
-    tb->addWidget(modeCombo_);
-    tb->addWidget(new QLabel("   Precision: "));
-    precCombo_ = new QComboBox();
-    precCombo_->addItems({"Default", "BigInt"});
-    precCombo_->setToolTip("BigInt forces arbitrary-precision arithmetic");
-    tb->addWidget(precCombo_);
-
+    runningLabel_ = new QLabel("Running");
+    runningLabel_->setVisible(false);
+    statusBar()->addPermanentWidget(runningLabel_);
     memLabel_ = new QLabel();
     statusBar()->addPermanentWidget(memLabel_);
     elapsedLabel_ = new QLabel("Elapsed: 0.0s");
@@ -403,24 +514,115 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     input_->document()->setModified(false);   // the preloaded example is not "unsaved"
     updateTitle();
 
-    connect(compute_, &QPushButton::clicked, this, &MainWindow::startCompute);
-    connect(stop_, &QPushButton::clicked, this, &MainWindow::stopCompute);
     connect(&watcher_, &QFutureWatcher<Result>::finished, this, &MainWindow::computeFinished);
     connect(tick_, &QTimer::timeout, this, [this] {
         elapsedLabel_->setText(QString("Elapsed: %1s").arg(elapsed_.elapsed() / 1000.0, 0, 'f', 1));
+        drainConsole();
     });
     connect(memTick_, &QTimer::timeout, this, [this] { memLabel_->setText(processMemoryText()); });
     memLabel_->setText(processMemoryText());
     memTick_->start();
-    connect(fontSpin_, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int pt) {
-        for (QPlainTextEdit* w : {input_, output_, console_}) {
-            QFont f = w->font();
-            f.setPointSize(pt);
-            w->setFont(f);
-        }
-    });
     connect(input_->document(), &QTextDocument::modificationChanged,
             this, [this](bool) { updateTitle(); });
+
+    // Font size: View menu, toolbar, Ctrl+wheel and the Options spinbox all go
+    // through setFontSize; the size is remembered between sessions.
+    for (QPlainTextEdit* w : {input_, output_, console_})
+        w->viewport()->installEventFilter(this);
+    setFontSize(QSettings("Normaliz", "Normaliz GUI").value("fontSize", 10).toInt());
+}
+
+// Options tab: the algorithmic variants of the manual (5.4), the input/output
+// options jNormaliz had (Ignore, output files), threads and font size.
+QWidget* MainWindow::buildOptionsTab() {
+    auto* scroll = new QScrollArea();
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    auto* inner = new QWidget();
+    auto* lay = new QVBoxLayout(inner);
+
+    auto* varBox = new QGroupBox("Algorithmic variants (Normaliz manual, section 5.4)");
+    auto* varForm = new QFormLayout(varBox);
+    for (const VariantDef& v : variantTable()) {
+        auto* box = new QComboBox();
+        box->addItems({"Automatic", QString("Force (%1)").arg(v.force), QString("Block (%1)").arg(v.block)});
+        box->setToolTip(v.tip);
+        varForm->addRow(QString(v.label) + ":", box);
+        variantBoxes_.push_back(box);
+    }
+    for (const FlagDef& f : flagTable()) {
+        auto* cb = new QCheckBox(f.label);
+        cb->setToolTip(QString("%1 (--%2)").arg(f.tip, f.prop));
+        varForm->addRow(cb);
+        cbFlags_.push_back(cb);
+    }
+    lay->addWidget(varBox);
+
+    auto* ioBox = new QGroupBox("Input and output");
+    auto* ioForm = new QFormLayout(ioBox);
+    ignoreCb_ = new QCheckBox("Ignore the computation goals set in the input file (-i)");
+    ignoreCb_->setToolTip("Normaliz ignores the goals and options written in the .in file");
+    ioForm->addRow(ignoreCb_);
+    filesCombo_ = new QComboBox();
+    filesCombo_->addItems({"Only .out", ".out .gen .inv .cst (-f)", "All output files (-a)"});
+    filesCombo_->setToolTip("Which Normaliz output files are written; all are shown in the Output tab");
+    ioForm->addRow("Output files:", filesCombo_);
+    lay->addWidget(ioBox);
+
+    auto* appBox = new QGroupBox("Application");
+    auto* appForm = new QFormLayout(appBox);
+    threadsSpin_ = new QSpinBox();
+    threadsSpin_->setRange(0, 256);
+    threadsSpin_->setValue(0);
+    threadsSpin_->setToolTip("Maximum parallel threads; 0 = automatic (-x=<T>)");
+    appForm->addRow("Max threads (0 = auto):", threadsSpin_);
+    fontSpin_ = new QSpinBox();
+    fontSpin_->setRange(6, 48);
+    fontSpin_->setToolTip("Also View > Zoom In / Zoom Out (Ctrl+= / Ctrl+-) and Ctrl+mouse wheel");
+    appForm->addRow("Font size:", fontSpin_);
+    connect(fontSpin_, QOverload<int>::of(&QSpinBox::valueChanged), this, &MainWindow::setFontSize);
+    lay->addWidget(appBox);
+
+    auto* note = new QLabel(
+        "The engine runs fully in process (libnormaliz with nauty, e-antic and CoCoALib). "
+        "Every option here is the matching normaliz command-line flag; the Console shows the "
+        "equivalent command line of each run. Besides the checkboxes, any ConeProperty can be "
+        "requested by typing its name in the input editor; the complete Normaliz output is shown.");
+    note->setWordWrap(true);
+    lay->addWidget(note);
+    lay->addStretch();
+    scroll->setWidget(inner);
+    return scroll;
+}
+
+// Toolbar as in jNormaliz: Run, Stop, the algorithm and the precision; plus a
+// visible font-size control.
+void MainWindow::buildToolbar() {
+    QToolBar* tb = addToolBar("Run");
+    tb->setMovable(false);
+    tb->addAction(runAct_);
+    tb->addAction(stopAct_);
+    tb->addSeparator();
+    tb->addWidget(new QLabel(" Algorithm: "));
+    algoCombo_ = new QComboBox();
+    for (const AlgoDef& a : algoTable()) {
+        algoCombo_->addItem(a.label);
+        algoCombo_->setItemData(algoCombo_->count() - 1, a.tip, Qt::ToolTipRole);
+    }
+    algoCombo_->setToolTip("Main algorithm (Normaliz manual 5.4.1-5.4.2); at most one can be chosen");
+    tb->addWidget(algoCombo_);
+    tb->addWidget(new QLabel("   Precision: "));
+    precCombo_ = new QComboBox();
+    precCombo_->addItems({"Automatic", "Infinite (BigInt, -B)"});
+    precCombo_->setToolTip("Automatic: 64-bit integers, restarted with infinite precision on overflow. "
+                           "BigInt: infinite precision from the start (manual 5.3)");
+    tb->addWidget(precCombo_);
+    tb->addSeparator();
+    tb->addWidget(new QLabel(" Font: "));
+    QAction* aSmaller = tb->addAction("A-", this, [this] { setFontSize(fontSpin_->value() - 1); });
+    aSmaller->setToolTip("Smaller font (Ctrl+-)");
+    QAction* aLarger = tb->addAction("A+", this, [this] { setFontSize(fontSpin_->value() + 1); });
+    aLarger->setToolTip("Larger font (Ctrl+=)");
 }
 
 void MainWindow::buildMenu() {
@@ -457,19 +659,46 @@ void MainWindow::buildMenu() {
     QAction* aSelAll = editMenu->addAction("Select &All", input_, &QPlainTextEdit::selectAll);
     aSelAll->setShortcut(QKeySequence::SelectAll);
 
+    QMenu* viewMenu = menuBar()->addMenu("&View");
+    QAction* aZoomIn = viewMenu->addAction("Zoom &In", this, [this] { setFontSize(fontSpin_->value() + 1); });
+    aZoomIn->setShortcuts({QKeySequence::ZoomIn, QKeySequence("Ctrl+=")});
+    QAction* aZoomOut = viewMenu->addAction("Zoom &Out", this, [this] { setFontSize(fontSpin_->value() - 1); });
+    aZoomOut->setShortcut(QKeySequence::ZoomOut);
+    QAction* aZoomReset = viewMenu->addAction("&Reset Zoom", this, [this] { setFontSize(10); });
+    aZoomReset->setShortcut(QKeySequence("Ctrl+0"));
+    viewMenu->addSeparator();
+    viewMenu->addAction("&Input", this, [this] { tabs_->setCurrentIndex(0); })->setShortcut(QKeySequence("Ctrl+1"));
+    viewMenu->addAction("O&utput", this, [this] { tabs_->setCurrentWidget(output_); })->setShortcut(QKeySequence("Ctrl+2"));
+    viewMenu->addAction("&Console", this, [this] { tabs_->setCurrentWidget(console_); })->setShortcut(QKeySequence("Ctrl+3"));
+    viewMenu->addAction("O&ptions", this, [this] { tabs_->setCurrentIndex(3); })->setShortcut(QKeySequence("Ctrl+4"));
+
+    // Run / Stop, as jNormaliz's Normaliz menu (also on the toolbar).
+    QMenu* nmzMenu = menuBar()->addMenu("&Normaliz");
+    runAct_ = nmzMenu->addAction("&Run", this, &MainWindow::startCompute);
+    runAct_->setShortcuts({QKeySequence("F5"), QKeySequence("Ctrl+R")});
+    runAct_->setToolTip("Run Normaliz on the current input (F5)");
+    stopAct_ = nmzMenu->addAction("&Stop", this, &MainWindow::stopCompute);
+    stopAct_->setShortcut(QKeySequence("Shift+F5"));
+    stopAct_->setToolTip("Interrupt the computation (Shift+F5)");
+    stopAct_->setEnabled(false);
+
     QMenu* helpMenu = menuBar()->addMenu("&Help");
     helpMenu->addAction("&Help", this, [this] {
         QMessageBox::information(this, "Normaliz GUI - Help",
             "<b>How to use</b><br>"
-            "1. Enter a Normaliz input in the Input (.in) editor (or File &gt; Open).<br>"
-            "2. Tick the computation goals.<br>"
-            "3. Press Compute; use Stop to cancel.<br><br>"
+            "1. Enter a Normaliz input in the Input tab (or File &gt; Open).<br>"
+            "2. Tick computation goals beside the editor, or none for Normaliz's default goals.<br>"
+            "3. Run (F5); Stop (Shift+F5) cancels. The Console tab shows the engine log live; "
+            "the Output tab shows the result.<br><br>"
             "Any of libnormaliz's ~150 computation goals (ConeProperty) can also be "
             "requested by typing its name on a line in the input editor, exactly as "
             "on the normaliz command line - the checkboxes are just a convenience "
             "subset.<br><br>"
-            "The toolbar sets algorithm, mode and precision. The Console tab shows "
-            "the engine log; the Options tab sets threads and font size.<br><br>"
+            "The toolbar sets the algorithm and the precision; the Options tab holds the "
+            "algorithmic variants, Ignore, output files, threads and font size. Every "
+            "option is the matching normaliz command-line flag.<br><br>"
+            "Font size: View &gt; Zoom In / Zoom Out (Ctrl+= / Ctrl+-, Ctrl+0 resets) or "
+            "Ctrl+mouse wheel. Tabs: Ctrl+1 .. Ctrl+4.<br><br>"
             "Full documentation is in the gui/doc folder.");
     });
     helpMenu->addSeparator();
@@ -496,6 +725,74 @@ void MainWindow::buildMenu() {
             "Normaliz by W. Bruns, B. Ichim, Ch. Soeger, U. v. d. Ohe.<br>"
             "GPL v3.");
     });
+}
+
+// The normaliz command-line flags for the current controls (no program name,
+// no project). Everything the user can set maps to exactly one CLI flag, so the
+// worker can hand them to libnormaliz's own OptionsHandler.
+std::vector<std::string> MainWindow::currentFlags() const {
+    std::vector<std::string> f;
+    const std::vector<GoalDef>& goals = goalTable();
+    for (size_t i = 0; i < cbGoals_.size(); ++i)
+        if (cbGoals_[i]->isChecked()) f.push_back("--" + toString(goals[i].prop));
+    const AlgoDef& a = algoTable()[algoCombo_->currentIndex()];
+    if (*a.prop) f.push_back(std::string("--") + a.prop);
+    if (precCombo_->currentIndex() == 1) f.push_back("--BigInt");
+    const std::vector<VariantDef>& vars = variantTable();
+    for (size_t i = 0; i < variantBoxes_.size(); ++i) {
+        if (variantBoxes_[i]->currentIndex() == 1) f.push_back(std::string("--") + vars[i].force);
+        if (variantBoxes_[i]->currentIndex() == 2) f.push_back(std::string("--") + vars[i].block);
+    }
+    const std::vector<FlagDef>& flags = flagTable();
+    for (size_t i = 0; i < cbFlags_.size(); ++i)
+        if (cbFlags_[i]->isChecked()) f.push_back(std::string("--") + flags[i].prop);
+    if (ignoreCb_->isChecked()) f.push_back("-i");
+    if (filesCombo_->currentIndex() == 1) f.push_back("-f");
+    if (filesCombo_->currentIndex() == 2) f.push_back("-a");
+    return f;
+}
+
+void MainWindow::setFontSize(int pt) {
+    pt = std::max(fontSpin_->minimum(), std::min(fontSpin_->maximum(), pt));
+    for (QPlainTextEdit* w : {input_, output_, console_}) {
+        QFont f = w->font();
+        f.setPointSize(pt);
+        w->setFont(f);
+    }
+    if (fontSpin_->value() != pt) {
+        QSignalBlocker block(fontSpin_);
+        fontSpin_->setValue(pt);
+    }
+    QSettings("Normaliz", "Normaliz GUI").setValue("fontSize", pt);
+}
+
+bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::Wheel) {
+        auto* we = static_cast<QWheelEvent*>(event);
+        if (we->modifiers() & Qt::ControlModifier) {
+            const int dy = we->angleDelta().y();
+            if (dy != 0) setFontSize(fontSpin_->value() + (dy > 0 ? 1 : -1));
+            return true;
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
+// Move what the worker logged since the last tick into the Console tab, keeping
+// the view at the end unless the user scrolled up to read.
+void MainWindow::drainConsole() {
+    std::string chunk;
+    {
+        std::lock_guard<std::mutex> g(live_->m);
+        chunk.swap(live_->pending);
+    }
+    if (chunk.empty()) return;
+    QScrollBar* sb = console_->verticalScrollBar();
+    const bool atEnd = sb->value() == sb->maximum();
+    QTextCursor c(console_->document());
+    c.movePosition(QTextCursor::End);
+    c.insertText(QString::fromLocal8Bit(chunk.data(), static_cast<int>(chunk.size())));
+    if (atEnd) sb->setValue(sb->maximum());
 }
 
 void MainWindow::updateTitle() {
@@ -644,33 +941,51 @@ void MainWindow::printCurrent() {
 }
 
 // Worker thread. All exceptions are caught here; none may escape into Qt.
-MainWindow::Result MainWindow::runCompute(std::string inputText, Goals g) {
+// Follows the CLI step by step, with libnormaliz's own pieces: the flags go
+// through OptionsHandler::handle_commandline (normaliz.cpp:357), the .in text
+// through readNormalizInput (normaliz.cpp:638 / 649, which honours -i), then
+// activateDefaultMode (normaliz.cpp:408) and compute(getToCompute())
+// (normaliz.cpp:424); the writer gets applyOutputOptions (normaliz.cpp:406).
+// So the GUI accepts and computes exactly what `normaliz <flags> file` would.
+MainWindow::Result MainWindow::runCompute(std::string inputText, Request req, std::shared_ptr<LiveLog> live) {
     Result r;
-    std::ostringstream vlog;
+    LogBuf logBuf(std::move(live));
+    std::ostream vlog(&logBuf);
     try {
+        VerboseCapture vc(vlog);   // before any Cone exists - see VerboseCapture
+
+        // Per-run render directory, created before the options are parsed: its
+        // <dir>/result is the project name, as a file name is on the CLI.
+        QTemporaryDir tmp;
+        if (!tmp.isValid())
+            throw std::runtime_error("cannot create a temporary directory for rendering the result");
+
+        OptionsHandler options;
+        std::vector<std::string> argv{"normaliz"};   // handle_commandline skips argv[0]
+        argv.insert(argv.end(), req.flags.begin(), req.flags.end());
+        // Passed WITH ".in": setProjectName cuts the name at the LAST ".in" it finds
+        // (options.cpp:80-86), so a temp path that itself contains ".in" (a user
+        // folder like C:/Users/j.ingram) would otherwise be truncated.
+        argv.push_back(std::string((tmp.path() + "/result.in").toLocal8Bit().constData()));
+        options.handle_commandline(argv);
+
         // Parse the .in text with Normaliz's own parser (same path as the CLI).
         // The mpq parse handles every rational input type; if the input declares a
         // number_field it throws NumberFieldInputException and we re-parse on the
         // algebraic (renf_elem_class) path, exactly as normaliz.cpp dispatches.
-        OptionsHandler options;
         std::map<NumParam::Param, long> num_param_input;
+        std::map<BoolParam::Param, bool> bool_param_input;   // Normaliz 3.11 BoolOptions
         std::map<PolyParam::Param, std::vector<std::string> > poly_param_input;
-        renf_class_shared number_field = nullptr;
-
-        const std::vector<GoalDef>& tbl = goalTable();
-        std::vector<ConeProperty::Enum> selected;
-        for (int i : g.idx)
-            if (i >= 0 && i < (int)tbl.size()) selected.push_back(tbl[i].prop);
-
+        renf_class_ptr number_field = nullptr;
         bool algebraic = false;
         InputMap<mpq_class> input;
         InputMap<renf_elem_class> renf_input;
         try {
             std::istringstream in(inputText);
-            input = readNormalizInput<mpq_class>(in, options, num_param_input, poly_param_input, number_field);
+            input = readNormalizInput<mpq_class>(in, options, num_param_input, bool_param_input, poly_param_input, number_field);
         } catch (const NumberFieldInputException&) {
             std::istringstream in(inputText);
-            renf_input = readNormalizInput<renf_elem_class>(in, options, num_param_input, poly_param_input, number_field);
+            renf_input = readNormalizInput<renf_elem_class>(in, options, num_param_input, bool_param_input, poly_param_input, number_field);
             algebraic = true;
         }
 
@@ -679,53 +994,49 @@ MainWindow::Result MainWindow::runCompute(std::string inputText, Goals g) {
         if (nmz_interrupted)
             throw InterruptException("stopped before the computation started");
 
-        applyThreadLimit(g.threads);
+        applyThreadLimit(req.threads);
+
+        // No goal from the controls or the file -> the engine's default goals.
+        options.activateDefaultMode();
+        const ConeProperties requested = options.getToCompute();
 
         std::ostringstream oss;
         std::string notComputable;
-
-        // Everything the user asked for: the ticked goals plus any goal names
-        // typed directly in the .in editor (options.getToCompute()) - the same
-        // console-style access the CLI gives, so every ConeProperty is reachable
-        // by name without a checkbox for each. The result is rendered with
-        // Normaliz's own Output writer, so all computed properties are shown.
-        ConeProperties requested;
-        for (ConeProperty::Enum p : selected) requested.set(p);
-        requested.set(options.getToCompute());
 
         if (algebraic) {
             InputMap<renf_elem_class> add_input = extractAdditionalInput(renf_input);
             Cone<renf_elem_class> cone(renf_input);
             cone.setRenf(number_field);
-            // Polynomial / numerical parameters apply on the algebraic path too
-            // (the CLI sets them for both cone types in compute_and_output).
+            // Polynomial / numerical / boolean parameters and the project name
+            // apply on the algebraic path too (the CLI sets them for both cone
+            // types in compute_and_output, normaliz.cpp:445-450).
             cone.setPolyParams(poly_param_input);
             cone.setNumericalParams(num_param_input);
-            // Only the engine-permitted (geometric) goals apply on renf.
-            ConeProperties props;
+            cone.setBoolParams(bool_param_input);
+            cone.setProjectName(options.getProjectName());
+            // Options pass unchanged; of the goals, only the engine-permitted
+            // (geometric) ones apply on renf. DefaultMode is narrowed by the
+            // engine itself (cone.cpp:4861-4862).
+            ConeProperties props = requested.options();
+            const ConeProperties goals = requested.goals();
             int skipped = 0;
             for (size_t i = 0; i < ConeProperty::EnumSize; ++i) {
                 ConeProperty::Enum e = static_cast<ConeProperty::Enum>(i);
-                if (!requested.test(e)) continue;
+                if (!goals.test(e)) continue;
                 if (renfApplicable(e)) props.set(e); else ++skipped;
             }
-            if (!props.any() && g.mode != 1) props.set(ConeProperty::SupportHyperplanes);
-            if (g.algo == 1)      props.set(ConeProperty::PrimalMode);
-            else if (g.algo == 2) props.set(ConeProperty::DualMode);
-            if (g.mode == 1) props.set(ConeProperty::DefaultMode);
-            {
-                VerboseCapture vc(vlog);
-                try {
-                    cone.compute(props);
-                    if (!add_input.empty()) {   // apply add_* input as the CLI does
-                        cone.modifyCone(add_input);
-                        ConeProperties after;
-                        after.set(ConeProperty::SupportHyperplanes);
-                        cone.compute(after);
-                    }
-                } catch (const NotComputableException& e) {
-                    notComputable = e.what();   // still render what was computed
+            const bool bigIntIgnored = props.test(ConeProperty::BigInt);
+            props.reset(ConeProperty::BigInt);
+            try {
+                cone.compute(props);
+                if (!add_input.empty()) {   // apply add_* input as the CLI does
+                    cone.modifyCone(add_input);
+                    ConeProperties after;
+                    after.set(ConeProperty::SupportHyperplanes);
+                    cone.compute(after);
                 }
+            } catch (const NotComputableException& e) {
+                notComputable = e.what();   // still render what was computed
             }
             // A Stop arriving after compute finished must not poison the
             // rendering (Output may run extra computations); the CLI resets
@@ -734,44 +1045,38 @@ MainWindow::Result MainWindow::runCompute(std::string inputText, Goals g) {
             if (!notComputable.empty())
                 oss << "Not all requested goals could be computed:\n" << notComputable
                     << "\nShowing the available results.\n\n";
-            oss << renderFullOutput(cone, number_field);
+            oss << renderFullOutput(cone, number_field, options, tmp.path());
             if (skipped > 0)
                 oss << "\n(" << skipped << " requested goal(s) not applicable to "
                        "algebraic input were skipped.)\n";
-            if (g.prec == 1)
+            if (bigIntIgnored)
                 oss << "\n(BigInt is not applicable to algebraic input; ignored.)\n";
         } else {
             InputMap<mpq_class> add_input = extractAdditionalInput(input);
             Cone<mpz_class> cone(input);
-            // An integrand polynomial / numerical parameters, if the input declared
-            // them (needed for Integral, weighted Ehrhart via CoCoALib).
+            // An integrand polynomial / numerical / boolean parameters, if the input
+            // declared them (needed for Integral, weighted Ehrhart via CoCoALib),
+            // and the project name, as normaliz.cpp:445-450.
             cone.setPolyParams(poly_param_input);
             cone.setNumericalParams(num_param_input);
-            ConeProperties props = requested;
-            if (!props.any() && g.mode != 1) props.set(ConeProperty::HilbertBasis);
-            if (g.algo == 1)      props.set(ConeProperty::PrimalMode);
-            else if (g.algo == 2) props.set(ConeProperty::DualMode);
-            if (g.mode == 1) props.set(ConeProperty::DefaultMode);
-            if (g.prec == 1) props.set(ConeProperty::BigInt);
-            {
-                VerboseCapture vc(vlog);   // capture verbose output for the Console tab
-                try {
-                    cone.compute(props);
-                    if (!add_input.empty()) {   // apply add_* input as the CLI does
-                        cone.modifyCone(add_input);
-                        ConeProperties after;
-                        after.set(ConeProperty::SupportHyperplanes);
-                        cone.compute(after);
-                    }
-                } catch (const NotComputableException& e) {
-                    notComputable = e.what();   // still render what was computed
+            cone.setBoolParams(bool_param_input);
+            cone.setProjectName(options.getProjectName());
+            try {
+                cone.compute(requested);
+                if (!add_input.empty()) {   // apply add_* input as the CLI does
+                    cone.modifyCone(add_input);
+                    ConeProperties after;
+                    after.set(ConeProperty::SupportHyperplanes);
+                    cone.compute(after);
                 }
+            } catch (const NotComputableException& e) {
+                notComputable = e.what();   // still render what was computed
             }
             nmz_interrupted = 0;   // see the comment on the algebraic branch
             if (!notComputable.empty())
                 oss << "Not all requested goals could be computed:\n" << notComputable
                     << "\nShowing the available results.\n\n";
-            oss << renderFullOutput(cone, nullptr);
+            oss << renderFullOutput(cone, nullptr, options, tmp.path());
             if (options.isUseLongLong())
                 oss << "\n(LongLong from the input is ignored: the GUI always "
                        "computes with arbitrary precision.)\n";
@@ -787,53 +1092,85 @@ MainWindow::Result MainWindow::runCompute(std::string inputText, Goals g) {
     } catch (...) {
         r.text = "Error: unknown exception in libnormaliz";
     }
-    r.console = vlog.str();
+    r.console = logBuf.all();
     return r;
 }
 
-// Headless entry point for the hidden `--run <in> <out>` flag. Runs the same
-// worker as the Compute button with default toolbar settings (goals come from
-// the .in text, like the CLI) and returns the rendered Output text.
-std::string MainWindow::runHeadless(const std::string& inputText, bool defaultMode) {
-    Goals g;
-    g.algo = 0; g.mode = defaultMode ? 1 : 0; g.prec = 0; g.threads = 0;
+// Headless entry point for the hidden `--run <in> <out> [flags]` flag. Runs the
+// same worker as the Run action with the given flags (goals also come from the
+// .in text, like the CLI) and returns the rendered Output text.
+std::string MainWindow::runHeadless(const std::string& inputText, const std::vector<std::string>& flags,
+                                    std::string* console) {
+    Request req;
+    req.flags = flags;
     nmz_interrupted = 0;
-    Result r = runCompute(inputText, g);
+    Result r = runCompute(inputText, req, nullptr);
+    if (console) *console = r.console;
     return r.text;
 }
 
 void MainWindow::startCompute() {
-    Goals g;
-    for (int i = 0; i < (int)cbGoals_.size(); ++i)
-        if (cbGoals_[i]->isChecked()) g.idx.push_back(i);
-    g.algo = algoCombo_->currentIndex();
-    g.mode = modeCombo_->currentIndex();
-    g.prec = precCombo_->currentIndex();
-    g.threads = threadsSpin_->value();
+    if (watcher_.isRunning()) return;
+    Request req;
+    req.flags = currentFlags();
+    req.threads = threadsSpin_->value();
+
+    // Contradictory choices are refused before the run, by the same engine check
+    // compute() applies (ConeProperties::check_conflicting_variants,
+    // cone_property.cpp:954), with the engine's own message.
+    try {
+        OptionsHandler probe;
+        std::vector<std::string> argv{"normaliz"};
+        argv.insert(argv.end(), req.flags.begin(), req.flags.end());
+        probe.handle_commandline(argv);
+        ConeProperties cps = probe.getToCompute();
+        cps.check_conflicting_variants();
+    } catch (const std::exception& e) {
+        QMessageBox::warning(this, "Normaliz",
+                             QString("These options cannot be combined:\n%1").arg(e.what()));
+        return;
+    }
+
     // Capture the editor text on the GUI thread; the worker must not touch widgets.
     std::string inputText = input_->toPlainText().toStdString();
+
+    // Console header per run, as jNormaliz showed: time, file and the equivalent
+    // command line (also a record to reproduce the run with the CLI).
+    const QString file = currentPath_.isEmpty() ? QString("untitled.in") : currentPath_;
+    QString cmd = "normaliz";
+    for (const std::string& f : req.flags) cmd += " " + QString::fromStdString(f);
+    if (req.threads > 0) cmd += QString(" -x=%1").arg(req.threads);
+    cmd += " " + QFileInfo(file).completeBaseName();
+    console_->setPlainText(QString("[%1] %2\nCommand line: %3\n\n")
+                               .arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss"), file, cmd));
+    {
+        std::lock_guard<std::mutex> g(live_->m);
+        live_->pending.clear();
+    }
+
     nmz_interrupted = 0;   // clear any stale interrupt request from a previous Stop
-    compute_->setEnabled(false);
-    stop_->setEnabled(true);
+    runAct_->setEnabled(false);
+    stopAct_->setEnabled(true);
+    runningLabel_->setVisible(true);
     statusBar()->showMessage("Computing...");
     output_->setPlainText("");
-    console_->setPlainText("");
+    tabs_->setCurrentWidget(console_);   // follow the run live
     elapsedLabel_->setText("Elapsed: 0.0s");
     elapsed_.start();
     tick_->start();
-    watcher_.setFuture(QtConcurrent::run(&MainWindow::runCompute, inputText, g));
+    watcher_.setFuture(QtConcurrent::run(&MainWindow::runCompute, inputText, req, live_));
 }
 
 void MainWindow::stopCompute() {
     // Request interruption. libnormaliz checks nmz_interrupted inside its loops
     // and throws InterruptException, which the worker catches.
     nmz_interrupted = 1;
-    stop_->setEnabled(false);
+    stopAct_->setEnabled(false);
     statusBar()->showMessage("Stopping...");
 }
 
 // Demo/screenshot hook (hidden `--demo <in> <png>` in main.cpp): load the
-// input, run the real Compute path, and when it finishes switch to the Output
+// input, run the real compute path, and when it finishes switch to the Output
 // tab, save a screenshot and quit. Reuses startCompute/computeFinished so the
 // screenshot shows a genuine result, not a mock-up.
 void MainWindow::demoShot(const QString& inputText, const QString& pngPath) {
@@ -850,9 +1187,15 @@ void MainWindow::demoShot(const QString& inputText, const QString& pngPath) {
     QTimer::singleShot(300, this, &MainWindow::startCompute);
 }
 
+void MainWindow::showTab(int index) {
+    if (index >= 0 && index < tabs_->count()) tabs_->setCurrentIndex(index);
+}
+
 void MainWindow::computeFinished() {
     tick_->stop();
-    elapsedLabel_->setText(QString("Elapsed: %1s").arg(elapsed_.elapsed() / 1000.0, 0, 'f', 1));
+    drainConsole();   // the last lines the worker logged
+    const double secs = elapsed_.elapsed() / 1000.0;
+    elapsedLabel_->setText(QString("Elapsed: %1s").arg(secs, 0, 'f', 1));
     const Result r = watcher_.result();
     // Guard against a pathologically large result freezing the UI: setPlainText
     // on hundreds of MB blocks the event loop. Show a bounded head with a note
@@ -868,8 +1211,14 @@ void MainWindow::computeFinished() {
     } else {
         output_->setPlainText(QString::fromStdString(r.text));
     }
-    console_->setPlainText(QString::fromStdString(r.console));
+    const QString status = r.ok ? "finished" : (r.stopped ? "stopped" : "failed");
+    console_->appendPlainText(QString("\n[%1] %2 after %3 s")
+                                  .arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss"), status)
+                                  .arg(secs, 0, 'f', 1));
     statusBar()->showMessage(r.ok ? "Ready" : (r.stopped ? "Stopped" : "Error"));
-    compute_->setEnabled(true);
-    stop_->setEnabled(false);
+    runAct_->setEnabled(true);
+    stopAct_->setEnabled(false);
+    runningLabel_->setVisible(false);
+    if (!r.stopped)
+        tabs_->setCurrentWidget(output_);   // the result (or the error) is in Output
 }

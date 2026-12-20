@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(normaliz-gui VERSION 0.6.1 LANGUAGES CXX)   # keep in sync with installer/*.nsi and CHANGELOG
+project(normaliz-gui VERSION 0.7.0 LANGUAGES CXX)   # keep in sync with installer/*.nsi and CHANGELOG
 
 set(CMAKE_CXX_STANDARD 17)   # Qt 6 requires C++17
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -49,7 +49,7 @@ target_compile_definitions(normaliz-gui PRIVATE
     NMZ_COCOA NMZ_NAUTY NMZ_NAUTYNAUTY NMZ_NAUTY_TLS
     NMZ_GUI_VERSION="${PROJECT_VERSION}")
 
-# <repo>/local/include first: it holds e-antic's headers and the pinned FLINT 3.0.1
+# <repo>/local/include first: it holds e-antic's headers and the pinned FLINT 3.3.1
 # headers, which must win over any newer system FLINT.
 target_include_directories(normaliz-gui PRIVATE
     "${NORMALIZ_SRC}/../local/include"
@@ -76,7 +76,7 @@ endif()
 # import libs and let win-deploy.sh bundle libeantic*-3.dll. FLINT is static
 # (built --disable-shared), so find_library picks libflint.a on its own.
 # local-only (NO_DEFAULT_PATH): libnormaliz and e-antic were built against the
-# pinned FLINT 3.0.1 in <repo>/local; a newer system FLINT (MSYS2 ships 3.5) must
+# pinned FLINT 3.3.1 in <repo>/local; a newer system FLINT (MSYS2 ships 3.5) must
 # not be picked, or its differing struct layout corrupts the shared archive.
 # On Linux/macOS e-antic's headers use visibility attributes (not dllimport), so
 # link it statically -> the AppImage/dmg need no libeantic .so/.dylib bundled.

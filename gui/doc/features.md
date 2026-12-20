@@ -6,7 +6,9 @@ the roadmap toward a complete replacement.
 
 ## Delivered
 
-- Native desktop GUI (Qt6 Widgets, C++); single window: input / goals / output.
+- Native desktop GUI (Qt6 Widgets, C++); jNormaliz layout: one tabbed panel
+  Input | Output | Console | Options (Ctrl+1..4), the goal panel beside the
+  editor in the Input tab (collapsible splitter).
 - Engine in process: links `libnormaliz` statically, calls `Cone<mpz_class>`
   directly - no `.in`/`.out` file round-trip.
 - Input editor for Normaliz `.in` text, parsed by Normaliz's own parser
@@ -14,12 +16,15 @@ the roadmap toward a complete replacement.
   equations, congruences, grading, ...).
 - File menu: New (size dialog), Open, Close, Save, Save As, Print; the window
   title tracks the current file and unsaved changes.
-- 25 computation goals (scrollable): Hilbert basis, extreme rays, support
-  hyperplanes, module generators, degree-1 elements, maximal subspace, Hilbert
-  and Ehrhart series, multiplicity, volume, lattice points, triangulation size,
-  class group, grading, dehomogenization, rank, embedding dimension, recession
-  rank, the is-pointed / is-Gorenstein / deg-1-extreme-rays tests, and the
-  automorphism group (order + generating permutations, via nauty).
+- 27 computation goals, grouped as in the Normaliz manual (section 5.2), none
+  pre-ticked: DefaultMode, lattice data (rank, embedding dimension, grading,
+  dehomogenization, recession rank), support hyperplanes / extreme rays /
+  maximal subspace, Hilbert basis / module generators / degree-1 elements /
+  lattice points / number of lattice points, Hilbert and Ehrhart series,
+  multiplicity, volume, class group, triangulation size, automorphism group
+  (nauty), integral / virtual multiplicity / weighted Ehrhart series, and the
+  boolean tests. With no goal at all, Normaliz's own default goals are computed,
+  as on the CLI.
 - Algebraic polyhedra: `number_field` input auto-dispatches to the e-antic
   (real embedded number field) engine and computes the geometric goals -
   volume (as an exact algebraic value), support hyperplanes, extreme rays, etc.
@@ -36,12 +41,23 @@ the roadmap toward a complete replacement.
   the distributed backend is planned; the choice is already visible in the UI.
 - Computation runs off the GUI thread (QtConcurrent); UI stays responsive,
   status shows Computing / Ready / Error.
-- Stop button cancels a running computation (nmz_interrupted); status bar shows
-  elapsed time and memory usage.
-- Toolbar: Algorithm (Default/Primal/Dual), Mode (Goals only / DefaultMode),
-  Precision (Default / BigInt), mapped to ConeProperty flags.
-- Tabbed panel: Output / Console (captured libnormaliz verbose log) / Options
-  (thread count, font size).
+- Run (F5) / Stop (Shift+F5) on the toolbar and in the Normaliz menu, as in
+  jNormaliz; Stop cancels via nmz_interrupted; status bar shows a running
+  indicator, elapsed time and memory usage.
+- Options faithful to the engine: every control is the matching normaliz
+  command-line flag, parsed by libnormaliz's own OptionsHandler in the CLI's
+  order (flags, input, DefaultMode, compute). Toolbar: Algorithm (Automatic,
+  Primal -P, Dual -d, Project-and-lift -j, floating point -J, Approximation -r)
+  and Precision (Automatic / BigInt -B). Options tab: Automatic / Force / Block
+  for bottom decomposition, descent, signed decomposition, symmetrization; KeepOrder,
+  NoProjection, NoLLL, NoRelax, NoCoarseProjection, NoPatching, NoSubdivision,
+  ExploitIsosMult, FixedPrecision, NoGradingDenom, GradingIsPositive; Ignore
+  goals in the input file (-i); output files (.out / -f / -a). Contradictory
+  choices are refused with the engine's own check before the run.
+- Live Console: the libnormaliz verbose log streams in while the computation
+  runs, headed by the time, the file and the equivalent normaliz command line.
+- Font size: View > Zoom In / Out / Reset (Ctrl+= / Ctrl+- / Ctrl+0), toolbar
+  A- / A+, Ctrl+mouse wheel; remembered between sessions.
 - Exception-safe: `libnormaliz` errors are caught and shown as text, never crash.
 - Arbitrary-precision arithmetic (GMP `mpz_class`).
 - Neutral high-contrast theme; no console window (WIN32 subsystem).
@@ -53,9 +69,6 @@ the roadmap toward a complete replacement.
 
 Parity targets are drawn from the jNormaliz 1.7 feature inventory.
 
-- Live-streaming Console (currently the verbose log is shown when the run ends).
-- Output-file options (`.out/.gen/.inv/.typ/.cst`, triangulation, Stanley) - not
-  applicable to the in-process engine.
 - Structured output: matrices in tables, series as text; export.
 
 ## Beyond jNormaliz

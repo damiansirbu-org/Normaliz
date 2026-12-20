@@ -3,6 +3,71 @@
 All notable changes to the Normaliz GUI are documented here.
 Format based on Keep a Changelog; versions track the GUI, not Normaliz.
 
+## [0.7.0] - 2026-12-20
+
+Feedback of Prof. B. Ichim (2026-08-02): jNormaliz layout, a working live
+console, dynamic font size, and run options faithful to the current engine,
+now built on the latest Normaliz (upstream master of 2026-07-10, past 3.11.1).
+GUI-vs-CLI parity on that engine: 25 of 26 cases byte-identical (12 previous +
+14 new flag and no-goal cases; the remaining one is the known not-computable
+note).
+
+### Engine
+- Upstream Normaliz master merged (3.10.5 -> 3.11.1 + 56 commits, incl. the
+  volume-computation and project-and-lift fixes); optional libraries at
+  upstream's pins: FLINT 3.3.1, e-antic 2.1.0, MPFR 4.2.2, nauty 2.9.1.
+- Kept portable: upstream's `Makefile.configuration` adds `-march=znver3`
+  (AMD Zen 3 only, no arm64 build); dropped on this branch.
+- e-antic 2.1.0 does not compile on 64-bit Windows (`long` vs FLINT `slong`
+  in `renf_elem_class.cpp`); `install_nmz_e-antic.sh` patches the four lines
+  on MSYS.
+- FLINT >= 3.1 declares `ulong` differently from Qt on Windows; the GUI renames
+  FLINT's while reading the engine headers.
+- Follows the CLI's new API: `renf_class_ptr`, boolean input parameters
+  (`setBoolParams`) and `Cone::setProjectName`.
+
+### Changed
+- Layout as in jNormaliz: one tabbed panel Input | Output | Console | Options;
+  the goal panel sits beside the editor in the Input tab (collapsible). Run /
+  Stop moved to the toolbar and a new Normaliz menu (F5 / Shift+F5); the window
+  follows the run in the Console and shows the result in Output.
+- Run options go through libnormaliz's own `OptionsHandler`: every control is a
+  normaliz command-line flag, and the worker follows `normaliz.cpp`
+  (handle_commandline, readNormalizInput, activateDefaultMode, compute,
+  applyOutputOptions). The GUI now accepts exactly what the CLI accepts.
+- Algorithm: all five exclusive algorithms (Primal -P, Dual -d, Project-and-lift
+  -j, floating point -J, Approximation -r) plus Automatic. The invented "Mode"
+  box is gone; Precision is Automatic / BigInt (-B).
+- With no goal ticked and none in the input, Normaliz's default goals are
+  computed (as `normaliz file`), instead of the Hilbert basis only. No goal is
+  pre-ticked; DefaultMode is a goal checkbox. Goals are grouped as in the manual
+  (5.2); "Lattice points" and "Number of lattice points" are separate goals.
+
+### Added
+- Options tab: Automatic / Force / Block for bottom decomposition, descent,
+  signed decomposition and symmetrization; KeepOrder, NoProjection, NoLLL,
+  NoRelax, NoCoarseProjection, NoPatching, NoSubdivision, ExploitIsosMult,
+  FixedPrecision, NoGradingDenom, GradingIsPositive (manual 5.4); Ignore goals in
+  the input file (-i); output files (.out / -f / -a), shown in Output.
+- Contradictory choices are refused before the run by the engine's own
+  `check_conflicting_variants`, with its message.
+- Font size: View > Zoom In / Out / Reset (Ctrl+= / Ctrl+- / Ctrl+0), toolbar
+  A- / A+, Ctrl+mouse wheel; remembered between sessions.
+- Console header per run: time, file and the equivalent normaliz command line.
+- Hidden `--run <in> <out> [flags]` takes normaliz flags and also writes the
+  Console log to `<out>.console`; `--shot <png> [tab]` selects a tab.
+
+### Fixed
+- Console was nearly empty: the Cone was constructed before verbose output was
+  switched on, and a Cone copies the flag at construction (cone.cpp:2169). The
+  capture now starts before parsing, and the log streams live (100 ms) instead
+  of appearing when the run ends.
+- The algebraic-goal check restored the error stream to `std::cerr`, which would
+  have cut the Console capture inside a run; it now restores the stream it found.
+- A temp path containing ".in" (e.g. a user folder `j.ingram`) no longer sends
+  the rendered output to the wrong place: the engine cuts project names at the
+  last ".in" (options.cpp:80-86), so the project is passed as `result.in`.
+
 ## [0.6.1] - 2026-07-04
 
 Polish and testability pass before the hand-over, after verifying the 0.6.0

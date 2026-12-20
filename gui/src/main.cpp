@@ -210,20 +210,26 @@ int main(int argc, char** argv) {
     QApplication app(argc, argv);
     app.setStyleSheet(kStyle);
 
-    // Hidden: `--run <in> <out>` computes the .in file headlessly (same worker
-    // path as the Compute button) and writes the rendered Output text, then
-    // exits. Used for automated GUI-vs-CLI parity testing.
-    // `--run` uses "Goals only" (goals come from the .in); `--rundefault` uses
-    // DefaultMode (matches a plain `normaliz file.in`).
+    // Hidden: `--run <in> <out> [normaliz flags...]` computes the .in file
+    // headlessly (same worker path as the Run action) and writes the rendered
+    // Output text, then exits. Used for automated GUI-vs-CLI parity testing: the
+    // trailing arguments are normaliz command-line flags (e.g. -d -i --Projection),
+    // exactly what the toolbar and Options tab produce. `--rundefault` adds
+    // --DefaultMode.
     for (int i = 1; i + 2 < argc; ++i) {
         std::string flag(argv[i]);
         if (flag == "--run" || flag == "--rundefault") {
             std::ifstream inFile(argv[i + 1]);
             std::stringstream ss;
             ss << inFile.rdbuf();
-            std::string result = MainWindow::runHeadless(ss.str(), flag == "--rundefault");
+            std::vector<std::string> flags(argv + i + 3, argv + argc);
+            if (flag == "--rundefault") flags.push_back("--DefaultMode");
+            std::string console;
+            std::string result = MainWindow::runHeadless(ss.str(), flags, &console);
             std::ofstream outFile(argv[i + 2]);
             outFile << result;
+            std::ofstream logFile(std::string(argv[i + 2]) + ".console");   // the Console tab's log
+            logFile << console;
             return 0;
         }
     }
@@ -245,10 +251,12 @@ int main(int argc, char** argv) {
         }
     }
 
-    // Hidden: `--shot <path>` renders the window to a PNG and exits.
+    // Hidden: `--shot <path> [tab]` renders the window (optionally with tab
+    // 0..3 = Input/Output/Console/Options in front) to a PNG and exits.
     for (int i = 1; i + 1 < argc; ++i) {
         if (std::string(argv[i]) == "--shot") {
             QString path = QString::fromLocal8Bit(argv[i + 1]);
+            if (i + 2 < argc) w.showTab(std::atoi(argv[i + 2]));
             QTimer::singleShot(500, [&w, path]() {
                 w.grab().save(path);
                 QApplication::quit();

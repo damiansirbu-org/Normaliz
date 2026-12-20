@@ -13,36 +13,44 @@ The package is self-contained; no separate Qt or GMP install is required.
 
 ## Window
 
-One window, three areas plus a status bar:
+As in jNormaliz: menus, a run toolbar, one tabbed panel and a status bar.
 
-    Input (.in)          text editor for the Normaliz input
-    Computation goals    checkboxes: Hilbert basis, Extreme rays, Support hyperplanes
-    Output               results (matrices as text)
+    Input     .in editor; beside it the computation goals (grouped as in the manual)
+    Output    the complete Normaliz result (the .out text plus side files)
+    Console   the engine's verbose log, live, with the equivalent command line
+    Options   algorithmic variants, Ignore (-i), output files, threads, font size
+
+Ctrl+1 .. Ctrl+4 switch tabs. Font size: Ctrl+= / Ctrl+- / Ctrl+0, the toolbar
+A- / A+, or Ctrl+mouse wheel; the size is remembered.
 
 ## Run a computation
 
-1. Edit the input (the 2cone example is preloaded as a starting point).
-2. Tick the goals you want.
-3. Press Compute.
+1. Edit the input in the Input tab (the 2cone example is preloaded).
+2. Tick the goals you want - or none: Normaliz then computes its default goals,
+   exactly as `normaliz file` does.
+3. Optionally pick the algorithm and precision on the toolbar and variants in
+   the Options tab. Each control is the matching normaliz flag; combinations
+   the engine rejects are refused before the run with its message.
+4. Run (F5). The Console tab follows the computation live; when it finishes the
+   Output tab shows the result. Stop (Shift+F5) interrupts.
 
 The editor text is parsed by Normaliz's own parser, so any input type works
-(cone, vertices, inequalities, equations, congruences, grading, ...). The
-computation runs in the background; the status bar shows Computing... then Ready.
-Results appear in the Output area. On invalid input the status bar shows Error
-and the message is printed in Output (the app does not crash).
+(cone, vertices, inequalities, equations, congruences, grading, ...). On invalid
+input the status bar shows Error and the message is printed in Output (the app
+does not crash).
 
 ## Headless / batch (scripting)
 
-Two hidden flags compute a file without opening a window, using the exact same
-worker as the Compute button - useful for scripting or comparing against the
+Hidden flags compute a file without opening a window, using the exact same
+worker as the Run action - useful for scripting or comparing against the
 `normaliz` command line:
 
-    normaliz-gui --run <input.in> <output.txt>          # goals taken from the .in
-    normaliz-gui --rundefault <input.in> <output.txt>   # DefaultMode (like plain normaliz)
+    normaliz-gui --run <input.in> <output.txt> [normaliz flags]   # e.g. -d -i --Projection
+    normaliz-gui --rundefault <input.in> <output.txt>             # adds --DefaultMode
 
 The rendered result (the `.out` text plus any side files) is written to
-`<output.txt>`. On the same input the output is byte-identical to the
-`normaliz` CLI's `.out`.
+`<output.txt>`, the Console log to `<output.txt>.console`. With the same input
+and flags the output is byte-identical to the `normaliz` CLI's `.out`.
 
 ## Build from source
 
@@ -56,8 +64,8 @@ and does not link.
 
     # 1. optional libraries into <repo>/local (once), from repo root
     export OSTYPE=msys NMZ_PREFIX="$PWD/local"
-    ./install_scripts_opt/install_nmz_flint.sh      # pinned FLINT 3.0.1
-    ./install_scripts_opt/install_nmz_e-antic.sh    # e-antic 2.0.2
+    ./install_scripts_opt/install_nmz_flint.sh      # pinned FLINT 3.3.1
+    ./install_scripts_opt/install_nmz_e-antic.sh    # e-antic 2.1.0
     ./install_scripts_opt/install_nmz_cocoa.sh      # CoCoALib
 
     # 2. engine (once)

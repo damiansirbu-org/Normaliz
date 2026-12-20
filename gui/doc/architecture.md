@@ -66,8 +66,8 @@ one job per OS:
     Linux     AppImage         (Qt + libs bundled via linuxdeploy)
     macOS     .dmg             (frameworks bundled via macdeployqt)
 
-Each job builds the optional-library chain (nauty, pinned FLINT 3.0.1 +
-e-antic 2.0.2, CoCoALib) into `<repo>/local`, builds the full `libnormaliz.a`,
+Each job builds the optional-library chain (nauty, pinned FLINT 3.3.1 +
+e-antic 2.1.0, CoCoALib) into `<repo>/local`, builds the full `libnormaliz.a`,
 builds the GUI, packages the native installer, and uploads it as a run artifact.
 
 ## Shared core (desktop and web)
@@ -86,11 +86,32 @@ optionally, a hybrid client that offloads large jobs to a remote backend.
 
 ## Engine coverage
 
-The GUI exposes 25 computation goals as checkboxes through a goal table in
+The GUI exposes 27 computation goals as checkboxes through a goal table in
 `MainWindow.cpp` (adding one is a one-line change). Beyond the checkboxes, any
 of libnormaliz's ~150 `ConeProperty` goals can be requested by typing its name
 in the `.in` editor, exactly like the CLI; the full Normaliz output (all
 computed properties, including side files such as the triangulation) is shown.
+
+## Options: the CLI's own path
+
+Every control (goals, algorithm, precision, variants, Ignore, output files) maps
+to one normaliz command-line flag. The worker hands the flag list to
+libnormaliz's `OptionsHandler::handle_commandline` and then follows
+`normaliz.cpp` step by step: `readNormalizInput` (which honours `-i`),
+`activateDefaultMode` (no goal -> the engine's default goals), `compute`, and
+`applyOutputOptions` on the writer. The GUI therefore accepts and computes
+exactly what `normaliz <flags> file` would; a new engine option needs a new
+control, not new glue. Before a run, the same `check_conflicting_variants` the
+engine applies refuses contradictory choices with its own message. The Console
+prints the equivalent command line of each run.
+
+## Console
+
+A `Cone` copies the global verbose flag when it is constructed, so the capture
+is installed before the input is parsed. The verbose and error streams go to a
+locked stream buffer that keeps the whole log and forwards it to a shared
+buffer; the GUI thread drains that buffer every 100 ms, so the log appears while
+the computation runs.
 
 `libnormaliz` is built complete (non-NAKED): algebraic polyhedra (e-antic),
 integrals / weighted Ehrhart (CoCoALib) and automorphism groups (nauty) are
@@ -101,5 +122,4 @@ engine's own `check_Q_permissible`).
 ## Current limitations
 
 - Results are text (the `.out` rendering), not structured tables.
-- The Console tab fills when the run ends (no live streaming yet).
 - Large results are rendered as a single text block (no paging/streaming yet).
