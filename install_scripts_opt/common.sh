@@ -23,7 +23,10 @@ elif [[ $OSTYPE == darwin* ]]; then   ## activate Homebrew LLVM
 fi
 
 if [ "$OSTYPE" == "msys" ]; then
-	export MSYS_STANDARD_LOC=/mingw64
+	# The active MSYS2 environment's root (/ucrt64, /clangarm64, /mingw64); MSYS2
+	# sets MINGW_PREFIX in every native shell. cygpath turns a Windows-style value
+	# into the POSIX path configure expects.
+	export MSYS_STANDARD_LOC=$(cygpath -u "${MINGW_PREFIX:-/mingw64}")
 fi
 
 if [ "x$NMZ_PREFIX" != x ]; then

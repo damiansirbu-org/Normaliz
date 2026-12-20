@@ -41,11 +41,18 @@ ifeq ($(NMZ_EXTENDED_TESTS),yes)
 endif
 
 # MinGW is for production
-ifeq ($(MSYSTEM),MINGW64)
+# gui branch: every MSYS2 native environment, not only MINGW64 (which MSYS2 is
+# retiring): UCRT64 for Windows x64, CLANGARM64 for Windows on ARM.
+MSYS_NATIVE := $(filter MINGW64 UCRT64 CLANG64 CLANGARM64,$(MSYSTEM))
+ifneq ($(MSYS_NATIVE),)
   $(info MSYS detected, only static build possible)
   NMZ_DEVELOP=no
   CXXFLAGS += -static # only static possible
-  CXXFLAGS += -mnop-fun-dllimport
+  ifeq ($(filter CLANG64 CLANGARM64,$(MSYSTEM)),)
+    CXXFLAGS += -mnop-fun-dllimport # gcc only
+  else
+    CXX = clang++ # the clang environments ship no g++
+  endif
   EXENAME = normaliz.exe
   # MPFRLIB = -lmpfr.dll # if used will link against true dll
   # FLINTLIB = -lflint.dll # ditto
@@ -74,7 +81,7 @@ endif
 
 #gperftools or NMZ_SHARED?
 # for MSYS fixed to static above
-ifneq ($(MSYSTEM),MINGW64)
+ifeq ($(MSYS_NATIVE),)
 	ifeq ($(NMZ_SHARED),yes)
 		 LINKFLAGS += -Wl,-rpath=$(INSTALLDIR)/lib -Wl,-rpath=$(PWD)/libnormaliz
 		 # CXXFLAGS += -shared

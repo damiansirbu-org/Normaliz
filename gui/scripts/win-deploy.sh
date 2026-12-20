@@ -20,8 +20,11 @@ for d in "$script_dir/../../local/bin"/libeantic*.dll; do
 done
 
 cd "$dir"
+# DLLs of the active MSYS2 environment (/ucrt64, /clangarm64, /mingw64), as ldd
+# prints them.
+env_bin="/$(basename "${MINGW_PREFIX:-/mingw64}")/bin/"
 copy_deps() {
-    ldd "$1" 2>/dev/null | grep -oiE '/mingw64/bin/[^ ]+\.dll' | while read -r m; do
+    ldd "$1" 2>/dev/null | grep -oiE "${env_bin}[^ ]+\.dll" | while read -r m; do
         n="$(basename "$m")"
         if [ ! -f "./$n" ]; then cp "$m" . && copy_deps "$n"; fi
     done

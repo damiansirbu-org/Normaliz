@@ -13,42 +13,56 @@ on:
 
 jobs:
   windows-installer:
-    runs-on: windows-latest
+    # x64 builds in UCRT64, ARM64 in CLANGARM64: MSYS2 is retiring MINGW64
+    # (msys2.org news, 2026-03-15) and has already dropped nauty, flint and boost
+    # from it ("target not found", runs 43535719224 and 50619407263).
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+            msystem: UCRT64
+            pfx: mingw-w64-ucrt-x86_64
+          - arch: arm64
+            runner: windows-11-arm
+            msystem: CLANGARM64
+            pfx: mingw-w64-clang-aarch64
+    runs-on: ${{ matrix.runner }}
     defaults:
       run:
         shell: msys2 {0}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup MSYS2 (MINGW64)
+      - name: Setup MSYS2 (${{ matrix.msystem }})
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: ${{ matrix.msystem }}
           update: true
           install: >-
             make
-            mingw-w64-x86_64-toolchain
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-gmp
-            mingw-w64-x86_64-mpfr
-            mingw-w64-x86_64-flint
-            mingw-w64-x86_64-qt6-base
-            mingw-w64-x86_64-nsis
-            mingw-w64-x86_64-boost
             diffutils
+            ${{ matrix.pfx }}-toolchain
+            ${{ matrix.pfx }}-cmake
+            ${{ matrix.pfx }}-ninja
+            ${{ matrix.pfx }}-gmp
+            ${{ matrix.pfx }}-mpfr
+            ${{ matrix.pfx }}-flint
+            ${{ matrix.pfx }}-qt6-base
+            ${{ matrix.pfx }}-nsis
+            ${{ matrix.pfx }}-boost
 
       - name: Build nauty + FLINT 3.3.1 + e-antic + CoCoALib (automorphisms / algebraic / integrals)
         run: |
-          # MSYS2 no longer ships mingw-w64-x86_64-nauty (pacman: "target not
-          # found", run 43535719224), so nauty is built by the repo script into
-          # <repo>/local, as on Linux and macOS.
+          # MSYS2 no longer ships a nauty package, so nauty is built by the repo
+          # script into <repo>/local, as on Linux and macOS.
           # Pinned FLINT 3.3.1 + e-antic 2.1.0 + CoCoALib into <repo>/local.
           # FLINT uses the MSYS2 mpfr; e-antic and CoCoA link statically.
           # OSTYPE=msys is forced: the setup-msys2 shell does not set it, so
           # common.sh would otherwise add ELF-only LDFLAGS (--enable-new-dtags,
           # -rpath) that mingw ld rejects, and the scripts' msys branches
-          # (flint --with-mpfr=/mingw64, e-antic randtest rename + dep-tracking,
+          # (flint --with-mpfr=$MINGW_PREFIX, e-antic patches + dep-tracking,
           # the CoCoA MSYS prerelease + patches) would not apply. CoCoA's
           # MakeUnifiedHeader.sh needs cmp/diff -> diffutils.
           export OSTYPE=msys
@@ -69,7 +83,7 @@ jobs:
       - name: Build GUI
         run: |
           cd gui
-          cmake -G Ninja -B build -DCMAKE_PREFIX_PATH=/mingw64
+          cmake -G Ninja -B build -DCMAKE_PREFIX_PATH="$MINGW_PREFIX"
           cmake --build build
 
       - name: Package (assemble dist)
@@ -91,11 +105,19 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: normaliz-gui-windows-setup
+          name: normaliz-gui-windows-${{ matrix.arch }}-setup
           path: gui/installer/normaliz-gui-*-setup.exe
 
   linux-appimage:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     env:
       APPIMAGE_EXTRACT_AND_RUN: 1   # CI has no FUSE
     steps:
@@ -160,11 +182,11 @@ jobs:
       - name: Build AppImage (linuxdeploy + qt plugin)
         run: |
           cd gui
-          wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
-          wget -q https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-${{ matrix.arch }}.AppImage
+          wget -q https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-${{ matrix.arch }}.AppImage
           chmod +x linuxdeploy*.AppImage
           export QMAKE=/usr/lib/qt6/bin/qmake6
-          ./linuxdeploy-x86_64.AppImage \
+          ./linuxdeploy-${{ matrix.arch }}.AppImage \
             --appdir AppDir \
             --desktop-file AppDir/usr/share/applications/normaliz-gui.desktop \
             --icon-file AppDir/usr/share/icons/hicolor/256x256/apps/normaliz-gui.png \
@@ -173,11 +195,19 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: normaliz-gui-linux-appimage
-          path: gui/*.AppImage
+          name: normaliz-gui-linux-${{ matrix.arch }}-appimage
+          path: gui/Normaliz*.AppImage
 
   macos-dmg:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-latest
+          - arch: x86_64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
 
@@ -233,5 +263,5 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: normaliz-gui-macos-dmg
+          name: normaliz-gui-macos-${{ matrix.arch }}-dmg
           path: gui/build/*.dmg
