@@ -35,8 +35,6 @@ name: Run Sage CI
 ## systems/configurations.
 
 on:
-  pull_request:
-    types: [opened, synchronize]
   push:
     branches:
       - master
@@ -62,7 +60,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out ${{ env.SPKG }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: build/pkgs/${{ env.SPKG }}/src
       - name: Install prerequisites
@@ -79,7 +77,7 @@ jobs:
           && echo "sage-package create pynormaliz --version git --tarball pynormaliz-git.tar.gz --type=optional" >> upstream/update-pkgs.sh \
           && if [ -n "${{ env.REMOVE_PATCHES }}" ]; then echo "(cd ../build/pkgs/${{ env.SPKG }}/patches && rm -f ${{ env.REMOVE_PATCHES }}; :)" >> upstream/update-pkgs.sh; fi \
           && ls -l upstream/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           path: upstream
           name: upstream
@@ -87,11 +85,15 @@ jobs:
   linux:
     uses: passagemath/passagemath/.github/workflows/docker.yml@main
     with:
+      extra_sage_packages: cmake curl openssl
       targets: SAGE_CHECK=no SAGE_CHECK_PACKAGES=e_antic,normaliz,pynormaliz pynormaliz
       # Standard setting: Test the current HEAD of passagemath:
       sage_repo: passagemath/passagemath
       sage_ref: main
       upstream_artifact: upstream
+      # Docker targets (stages) to tag
+      docker_targets: "configured with-targets"
+      docker_push_repository: ghcr.io/${{ github.repository }}/
     needs: [dist]
 
   macos:

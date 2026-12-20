@@ -34,6 +34,7 @@
 #include "libnormaliz/matrix.h"
 #include "libnormaliz/input_type.h"
 #include "libnormaliz/list_and_map_operations.h"
+#include "libnormaliz/nmz_polynomial.h"
 
 namespace libnormaliz {
 using std::vector;
@@ -62,7 +63,11 @@ public:
     vector<key_t> duality;
     vector<key_t> subring_base_key;
 
+    vector<renf_elem_class> renf_fusion_type; // used to circumvent mising renf_class
+
     double total_FPdim;
+
+    size_t max_number_automs;
 
     vector<vector<dynamic_bitset> > ModularGradings;
     size_t group_order;
@@ -73,12 +78,14 @@ public:
     vector<key_t> fusion_image_type;
     vector<key_t> fusion_image_duality;
     string fusion_image_type_string;
-    vector<long> fusion_image_ring;
-    Matrix<long> fusion_ring_map;
+    vector<long long> fusion_image_ring;
+    Matrix<long long> fusion_ring_map;
     bool fusion_image_commutative;
 
     vector<vector<shortkey_t> > type_automs; // permutations of the basis vectors
     bool type_automs_made;
+
+    Matrix<mpq_class> Spins;
 
     // pair<bool, bool> read_data(const bool only_test);
 
@@ -105,6 +112,8 @@ public:
     bool compatible_duality(const vector<dynamic_bitset >& parts);
     void make_grad_mult_table();
     void restrict_type_automs_to_grading();
+    template <typename Integer>
+    void set_renf_fusion_type(const vector<Integer>&);
 
     void make_type_automs();
 };
@@ -153,6 +162,8 @@ public:
 
     double total_FPdim;
 
+    size_t max_number_automs;
+
     void initialize();
     void import_global_data();
     vector<vector<vector<key_t> > > all_critical_coords_keys;
@@ -168,6 +179,10 @@ public:
 
     vector<vector<Matrix<Integer> > > AllTables;
 
+    // set<dynamic_bitset> AVM_suports; // just for testing applicability of Anderson-Moore-Vafa
+
+    Matrix<mpq_class> Spins;
+
     FusionComp();
     FusionComp(const FusionBasic&);
     void set_options(const ConeProperties& ToCompute, const bool verb);
@@ -178,6 +193,7 @@ public:
     set<vector<key_t> > FrobRec(const vector<key_t>& ind_tuple);
     set<vector<key_t> > FrobRec_6(const vector<key_t>& ind_tuple);
     set<vector<key_t> > FrobRec_12(const vector<key_t>& ind_tuple);
+    key_t coord(const key_t ind_1, const key_t ind_2, const key_t ind_3);
     key_t coord(set<vector<key_t> >& FR);
     key_t coord(vector<key_t>& ind_tuple);
     key_t coord_cone(vector<key_t>& ind_tuple);
@@ -219,6 +235,8 @@ public:
     Matrix<Integer> data_table(const vector<Integer>& ring, const size_t i);
 
     Matrix<Integer> make_homomorphism_constraints();
+
+    vector<vector<OurPolynomial<Integer> > >   make_AndersonMooreVafa();
 };
 
 // helpers
@@ -265,6 +283,18 @@ void string_to_type(vector<Integer>& our_type, const string& our_type_string){
     }
 }
 
+/*
+#ifdef ENFNORMALIZ
+inline void string_to_type(vector<renf_elem_class>& our_type, const string& our_type_string){
+
+    istringstream type_stram(our_type_string);
+    for(size_t i = 0; i < our_type.size(); ++i){
+        type_stram >> our_type[i];
+    }
+}
+#endif
+*/
+
 template <typename Integer>
 vector<key_t> fusion_coincidence_pattern(const vector<Integer>& v);
 
@@ -284,11 +314,22 @@ bool check_duality(vector<Integer> test_duality, const vector<Integer>& test_typ
     return true;
 }
 
+template <typename Integer>
+void FusionBasic::set_renf_fusion_type(const vector<Integer>& full_type){
+
+}
+
+template <>
+inline void FusionBasic::set_renf_fusion_type(const vector<renf_elem_class>& full_type){
+    renf_fusion_type = full_type;
+}
+
 // Note: the following routine must work for renf_elem_class
 template <typename Integer>
 void FusionBasic::read_data_from_input(InputMap<Integer>& input_data){
 
     vector<Integer> full_type = input_data[Type::fusion_type][0];
+    set_renf_fusion_type<Integer>(full_type);
     total_FPdim = 0;
     for(size_t i = 0; i< full_type.size(); ++i){
         double this_FPdim;
@@ -308,6 +349,8 @@ void FusionBasic::read_data_from_input(InputMap<Integer>& input_data){
 
     commutative = false;
     if(contains(input_data, Type::fusion_duality)){
+        if(input_data[Type::fusion_duality].nr_of_rows() == 0)
+            throw BadInputException("Empty fusion duality");
         vector<Integer> prel_duality = input_data[Type::fusion_duality][0];
         // std::cout << "PREL " << prel_duality; //" -- " << prel_duality.size() << " -- " <<  fusion_rank_from_input << endl;
         if(prel_duality.size() != fusion_rank || (prel_duality[0] != 0 && prel_duality[0] != -1 && prel_duality[0] != -2 && prel_duality[0] != -3))
@@ -323,19 +366,12 @@ void FusionBasic::read_data_from_input(InputMap<Integer>& input_data){
             use_modular_grading = true;
             prel_duality[0] = 0;
         }
-        duality.resize(fusion_rank);
-        for(key_t i = 0; i < fusion_rank; ++i){
-            bool in_range = false;
-            for(long j = 0; j < fusion_rank; ++j){  // conversion by counting
-                if(convertTo<Integer>(j) == prel_duality[i]){
-                    duality[i] = j;
-                    in_range = true;
-                    break;
-                }
-            }
-            if(!in_range)
-                throw BadInputException("Fusion duality out of range");
+        convert_vector_via_string(duality, prel_duality);
+        for(size_t i = 0; i < fusion_rank; ++i){
+            if(duality[i] > fusion_rank)
+               throw BadInputException("Fusion duality out of range");
         }
+
         if(key_to_bitset(duality, fusion_rank).count() != fusion_rank)
             throw BadInputException("Fusion duality has repeated entries");
         if(!check_duality<key_t>(duality, fusion_type))
@@ -370,6 +406,10 @@ void FusionBasic::read_data_from_input(InputMap<Integer>& input_data){
 
     type_and_duality_set = true;
 
+    if(contains(input_data, Type::spins)){
+        convert(Spins, input_data[Type::spins]);
+    }
+
     bool has_fusion_image = false;
     if(contains(input_data, Type::fusion_image_ring)) {
         if(!contains(input_data, Type::fusion_image_type)
@@ -386,8 +426,9 @@ void FusionBasic::read_data_from_input(InputMap<Integer>& input_data){
 
     if(!contains(input_data, Type::fusion_image_duality)){ // take the default
         input_data[Type::fusion_image_duality].resize(1);
-        convert_vector_via_string(input_data[Type::fusion_image_duality][0],
-                                  identity_key(fusion_ring_map.nr_of_columns()));
+        input_data[Type::fusion_image_duality][0].resize(fusion_ring_map.nr_of_columns());
+        for(long i = 0; i < fusion_ring_map.nr_of_columns(); ++i)
+            input_data[Type::fusion_image_duality][0][i] = i;
     }
 
     InputMap<Integer> Help;
@@ -413,16 +454,9 @@ void FusionBasic::read_data_from_input(InputMap<Integer>& input_data){
         }
     }
 
-    vector<long> full_image_type(fusion_image_duality.size());
-    string our_type_string = fusion_image_type_string;
-    string_to_type(full_image_type, our_type_string);
-
-    vector<long> full_type_long(duality.size());
-    convert_vector_via_string(full_type_long, full_type);
-
-    vector<long> test_type = fusion_ring_map.MxV(full_image_type);
-    if(test_type != full_type_long)
-        throw BadInputException("Fusion type does not fit fusion ring map");
+    vector<Integer> test_vector = input_data[Type::fusion_ring_map].MxV(input_data[Type::fusion_image_type][0]);
+    if(test_vector != input_data[Type::fusion_type][0])
+        throw BadInputException("Fusion types do not fit fusion ring map");
 }
 
 template <typename Integer>
@@ -431,6 +465,10 @@ void make_full_input(FusionBasic& FusionInput, InputMap<Integer>& input_data) {
     FusionInput.read_data_from_input(input_data);
     FusionComp<Integer> OurFusion(FusionInput);
     vector<Integer> full_type = input_data[Type::fusion_type][0];
+    // The following condition is true if we make an integer cone for
+    // the computation of fusion rings from a renf_elem_class cone
+    if(contains(input_data, Type::inhom_inequalities))
+        return;
     Matrix<Integer> Equ = OurFusion.make_linear_constraints(full_type);
     // FusionInput.type_aiutoms_mde = OurFusion.automorphisms_mde;
     // swap(FusionInput.Automorphisms,OurFusion.Automorphisms);
@@ -446,7 +484,6 @@ void make_full_input(FusionBasic& FusionInput, InputMap<Integer>& input_data) {
     input_data.clear();
     input_data[Type::inhom_inequalities] = InEqu;
     input_data[Type::inequalities] = Matrix<Integer>(InEqu.nr_of_columns()-1);
-
 }
 
 template <typename Integer>

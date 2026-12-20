@@ -7,16 +7,19 @@ AM_LDFLAGS =
 
 NMZ_TEST_TARGETS = all
 if NMZ_COCOA
-NMZ_TEST_TARGETS += testInt
+NMZ_TEST_TARGETS += testInt testind
 endif
 if ENFNORMALIZ
 NMZ_TEST_TARGETS += testnf testnfH testdegQ
 if NMZ_NAUTY
 NMZ_TEST_TARGETS += testnfAut
 endif
+if NMZ_COCOA
+NMZ_TEST_TARGETS += testnfind
+endif
 endif
 if NMZ_NAUTY
-NMZ_TEST_TARGETS += testAut
+NMZ_TEST_TARGETS += testAut testclo
 endif
 
 #TESTS = unittests
@@ -151,6 +154,8 @@ NMZTESTS = test-/23.in					\
 	test-/hickerson-16plus1.ref			\
 	test-/Hilb_latt_neeg.in				\
 	test-/Hilb_latt_neeg.ref			\
+	test-/hyper_crit.in				\
+	test-/hyper_crit.ref				\
 	test-/InhomCong.in				\
 	test-/InhomCong.ref				\
 	test-/InhomIneq_prec.in				\
@@ -215,6 +220,8 @@ NMZTESTS = test-/23.in					\
 	test-/mode456.ref				\
 	test-/mixpix.in					\
 	test-/mixpix.ref				\
+	test-/no_pos.in					\
+	test-/no_pos.ref				\
 	test-/moxpox.in					\
 	test-/moxpox.ref				\
 	test-/mode456_constraints.in			\
@@ -239,6 +246,10 @@ NMZTESTS = test-/23.in					\
 	test-/notpointed.ref				\
 	test-/NumSemi.in				\
 	test-/NumSemi.ref				\
+	test-/overflow.in				\
+	test-/overflow.ref				\
+	test-/overflow-1.in				\
+	test-/overflow-1.ref				\
 	test-/pet.in					\
 	test-/pet.ref				 	\
 	test-/polyhedron.in				\
@@ -1474,10 +1485,21 @@ NMZTESTS +=						\
 	test-Aut/mon_auto.in				\
 	test-Aut/mon_auto.ref				\
 	test-Aut/mon_auto.aut.ref			\
+	test-nf-ind/C6_0.in				\
+	test-nf-ind/C6_0.ref				\
+	test-nf-ind/C6_0.ind.ref			\
 	test-nf/alg_vol.in				\
 	test-nf/alg_vol.ref				\
+	test-nf/SWb2_hom.in				\
+	test-nf/SWb2_hom.ref				\
 	test-nf/EH1.in					\
 	test-nf/EH1.ref					\
+	test-nf-ind/Seb2.in				\
+	test-nf-ind/Seb2.ref				\
+	test-nf-ind/Seb2.ind.ref			\
+	test-nf-ind/Seb3.in				\
+	test-nf-ind/Seb3.ref				\
+	test-nf-ind/Seb3.ind.ref			\
 	test-nf-Aut/dodecahedron-v.in			\
 	test-nf-Aut/dodecahedron-v.ref			\
 	test-nf-Aut/dodecahedron-v.aut.ref		\

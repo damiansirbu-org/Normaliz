@@ -103,6 +103,7 @@ inline bool try_convert(long long& ret, const long& val) {
 }
 bool try_convert(long& ret, const mpz_class& val);
 bool try_convert(long long& ret, const mpz_class& val);
+
 inline bool try_convert(mpz_class& ret, const long& val) {
     ret = val;
     return true;
@@ -135,6 +136,30 @@ bool try_convert(mpq_class& ret, const renf_elem_class& val);
 bool try_convert(nmz_float& ret, const renf_elem_class& val);
 #endif
 
+bool try_convert(short& ret, const long long& val);
+bool try_convert(short& ret, const long & val);
+bool try_convert(short& ret, const mpz_class & val);
+bool try_convert(short& ret, const nmz_float & val);
+bool try_convert(long long& ret, short val);
+bool try_convert(long& ret, short val);
+bool try_convert(mpz_class& ret, short val);
+bool try_convert(nmz_float& ret, short val);
+#ifdef ENFNORMALIZ
+bool try_convert(short& ret, const renf_elem_class & val);
+bool try_convert(renf_elem_class& ret, const short & val);
+#endif
+
+// template<typename Ret, typename Val>
+// void convert_via_string(Ret& V, const Val& W);
+
+template<typename Val, typename Ret>
+void convert_via_string(Ret& V, const Val& W){
+
+    stringstream bridge;
+    bridge << W;
+    bridge >> V;
+}
+
 // template for same type "conversion"
 template <typename Type>
 inline bool try_convert(Type& ret, const Type& val) {
@@ -153,6 +178,7 @@ inline bool try_convert(mpq_class& ret, const long& val) {
 }
 
 bool fits_long_range(long long a);
+
 
 //--------------------------------------------------------------------
 template <typename Integer>
@@ -251,6 +277,11 @@ inline bool check_range<mpq_class>(const mpq_class&) {
     return true;
 }
 
+template <>
+inline bool check_range<short>(const short&) {
+    return true;
+}
+
 #ifdef ENFNORMALIZ
 template <>
 inline bool check_range<renf_elem_class>(const renf_elem_class&) {
@@ -302,6 +333,7 @@ inline string toString(mpq_class a) {
 
 bool int_quotient(long long& Quot, const mpz_class& Num, const mpz_class& Den);
 bool int_quotient(long& Quot, const long& Num, const long& Den);
+bool int_quotient(short & Quot, const short& Num, const short& Den);
 bool int_quotient(long long& Quot, const long long& Num, const long long& Den);
 bool int_quotient(mpz_class& Quot, const mpz_class& Num, const mpz_class& Den);
 template <typename IntegerRet>
@@ -418,18 +450,25 @@ template <typename ToType, typename FromType>
 inline void convert(vector<ToType>& ret_vect, const vector<FromType>& from_vect) {
     size_t s = from_vect.size();
     ret_vect.resize(s);
-    for (size_t i = 0; i < s; ++i)
+    for (size_t i = 0; i < s; ++i){
         convert(ret_vect[i], from_vect[i]);
+    }
+}
+
+template <typename ToType, typename FromType>
+ToType convert_VectorTo(const FromType& val) {
+    ToType copy = {};
+    convert(copy, val);
+    return copy;
 }
 
 // general conversion with return, throws ArithmeticException if conversion fails
 template <typename ToType, typename FromType>
 ToType convertTo(const FromType& val) {
-    ToType copy;
+    ToType copy = 0;
     convert(copy, val);
     return copy;
 }
-
 
 // Conversion of mpq_classs to nmz_float needs its own function
 // since we did not manage to do it via templates alone
@@ -445,9 +484,10 @@ inline nmz_float convertTo_nmz_float(const mpq_class& val) {
     return mpq_to_nmz_float(val);
 }
 
+//---------------------------------------------------------------------------
+//                    ow the try_convert
+//---------------------------------------------------------------------------
 
-
-// Now the try_convert
 
 inline bool try_convert(mpz_class& ret, const mpq_class&) {
     assert(false);  // must never be used
@@ -461,15 +501,16 @@ inline bool try_convert(renf_elem_class& ret, const mpz_class& val) {
 }
 
 inline bool try_convert(mpz_class& ret, const renf_elem_class& val) {
-    renf_elem_class help = val;
-    if (!help.is_integer())
+    // renf_elem_class help = val;
+    if (!val.is_integer())
         throw ArithmeticException(". Field element cannot be converted to integer");
-    ret = help.num();
+    ret = val.num();
     return true;
 }
 
 inline bool try_convert(renf_elem_class& ret, const long long& val) {
-    ret = convertTo<long>(val);
+    //ret = convertTo<long>(val);
+    ret = val;
     return true;
 }
 
@@ -490,9 +531,17 @@ inline bool try_convert(long& ret, const renf_elem_class& val) {
     return try_convert(ret, bridge);
 }
 
-inline bool try_convert(mpq_class& ret, const renf_elem_class& val) {
+/*inline bool try_convert(mpq_class& ret, const renf_elem_class& val) {
     nmz_float ret_double = static_cast<double>(val);
     ret = mpq_class(ret_double);
+    return true;
+}*/
+
+inline bool try_convert(mpq_class& ret, const renf_elem_class& val) {
+    if (!val.is_rational())
+        throw ArithmeticException(". Field element cannot be converted to fraction");
+    ret = val.num();
+    ret /= val.den();
     return true;
 }
 
@@ -592,7 +641,7 @@ inline bool try_convert(long long& ret, const nmz_float& val) {
 }
 
 
-/*
+
 inline bool fits_short_range(long long a) {
     return  (a <= SHRT_MAX && a >= SHRT_MIN);
 }
@@ -604,13 +653,62 @@ inline bool try_convert(short& ret, const long long& val) {
     return true;
 }
 
-inline bool try_convert(short& ret, const mpz_class& val) {
-    long long bridge = convertTo<long long>(val);
-    return try_convert(ret,bridge);
+inline bool try_convert(short& ret, const long & val) {
+    long long bridge = val;
+    return try_convert(ret, bridge);
 }
-*/
-//---------------------------------------------------------------------------
 
+inline bool try_convert(short& ret, const mpz_class & val) {
+    long long bridge;
+    if(!try_convert(bridge, val))
+        return false;
+    return try_convert(ret, bridge);
+}
+
+inline bool try_convert(short& ret, const nmz_float & val) {
+    long long bridge;
+    if(!try_convert(bridge, val))
+        return false;
+    return try_convert(ret, bridge);
+}
+
+
+inline bool try_convert(long long& ret, short val){
+    ret = val;
+    return true;
+}
+
+inline bool try_convert(long& ret, short val){
+    ret = val;
+    return true;
+}
+
+inline bool try_convert(mpz_class& ret, short val){
+    return true;
+}
+
+inline bool try_convert(nmz_float& ret, short val){
+    ret = val;
+    return true;
+}
+
+#ifdef ENFNORMALIZ
+inline bool try_convert(short& ret, const renf_elem_class & val) {
+    long long bridge;
+    if(!try_convert(bridge, val))
+        return false;
+    return try_convert(ret, bridge);
+}
+
+inline bool try_convert(renf_elem_class& ret, const short & val){
+    ret = val;
+    return true;
+}
+#endif
+
+//---------------------------------------------------------------------------//----------------------------------------
+//                    Imlementation odf special functions
+//---------------------------------------------------------------------------
 template <typename Integer>
 Integer gcd(const Integer& a, const Integer& b) {
     if (a == 0) {
@@ -678,13 +776,6 @@ inline renf_elem_class lcm<renf_elem_class>(const renf_elem_class& a, const renf
 }
 #endif
 
-template<typename Val, typename Ret>
-void convert_via_string(Ret& V, const Val& W){
-
-    stringstream bridge;
-    bridge << W;
-    bridge >> V;
-}
 
 //---------------------------------------------------------------------------
 
@@ -936,6 +1027,12 @@ inline mpq_class dec_fraction_to_mpq(string s) {
 // the next function produce an integer quotient and determine whether
 // there is a remainder
 
+inline bool int_quotient(short& Quot, const short& Num, const short& Den) {
+    Quot = Iabs(Num) / Iabs(Den);
+    return Quot * Iabs(Den) != Iabs(Num);
+}
+
+
 inline bool int_quotient(long& Quot, const long& Num, const long& Den) {
     Quot = Iabs(Num) / Iabs(Den);
     return Quot * Iabs(Den) != Iabs(Num);
@@ -1068,8 +1165,10 @@ inline nmz_float mpq_to_nmz_float(const mpq_class& val) {
     return num / den;
 }
 
+// Conversion functions with direct throws of exceptions
+
 template <typename Integer>
-long convertToLong(const Integer& val) {
+long long convertToLong(const Integer& val) {
     long ret;
     try {
         ret = convertTo<long>(val);

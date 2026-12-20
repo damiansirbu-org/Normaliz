@@ -175,14 +175,15 @@ void Output<Number>::write_renf(ostream& os) const {
 }
 
 template <typename Number>
-void Output<Number>::set_renf(const renf_class_shared renf, bool is_int_hull) {
+void Output<Number>::set_renf(const renf_class_ptr renf, bool is_int_hull) {
 }
 
 #ifdef ENFNORMALIZ
 template <>
 void Output<renf_elem_class>::write_renf(ostream& os) const {
     if (print_renf) {
-        auto polyemb = Cone<renf_elem_class>::getRenfData(&*Renf);
+        // auto polyemb = Cone<renf_elem_class>::getRenfData(&*Renf);
+        auto polyemb = Result->getRenfData();
         os << "Real embedded number field:" << std::endl
            << "min_poly (" << polyemb[0] << ") embedding " << polyemb[1] << std::endl
            << std::endl;
@@ -190,7 +191,7 @@ void Output<renf_elem_class>::write_renf(ostream& os) const {
 }
 
 template <>
-void Output<renf_elem_class>::set_renf(const renf_class_shared renf, bool is_int_hull) {
+void Output<renf_elem_class>::set_renf(const renf_class_ptr renf, bool is_int_hull) {
     Renf = renf;
     print_renf = !is_int_hull;
 }
@@ -432,7 +433,7 @@ void Output<Integer>::write_perms_and_orbits(ofstream& out,
     out << Perms.size() << " permutations of " << nr_objects << " " << type_string << endl << endl;
     size_t nr_items = Perms.size();
     for (size_t i = 0; i < nr_items; ++i) {
-        out << "Perm " << i + 1 << ":";
+        out << "perm " << i + 1 << ":";
         for (unsigned int j : Perms[i])
             out << " " << j + 1;
         out << endl;
@@ -444,7 +445,7 @@ void Output<Integer>::write_perms_and_orbits(ofstream& out,
 
     for (size_t i = 0; i < nr_items; ++i) {
         vector<vector<libnormaliz::key_t> > dec = cycle_decomposition(Perms[i]);
-        out << "Perm " << i + 1 << ": ";
+        out << "perm " << i + 1 << ": ";
         pretty_print_cycle_dec(dec, out);
     }
     out << endl;
@@ -594,7 +595,7 @@ void Output<Integer>::write_precomp() const {
         out << "grading" << endl;
         out << Result->getGrading();
     }
-    if (Result->isComputed(ConeProperty::Dehomogenization)) {
+    if(Result->isComputed(ConeProperty::Dehomogenization)) {
         out << "dehomogenization" << endl;
         out << Result->getDehomogenization();
     }
@@ -1281,10 +1282,17 @@ void Output<Integer>::write_induction_matrices() {
     write_vec_vec_Mat(Result->getInductionMatrices(), ind_out);
 }
 
+vector<string> RenfDataOutput;
+
 //---------------------------------------------------------------------------
 
 template <typename Integer>
 void Output<Integer>::write_files() {
+
+#ifdef ENFNORMALIZ
+    if(using_renf<Integer>())
+        RenfDataOutput = Result->getRenfData(); // for use with fusion rings
+#endif
 
     if(Result->isComputed(ConeProperty::InductionMatrices))
         write_induction_matrices();
@@ -1301,7 +1309,7 @@ void Output<Integer>::write_files() {
                             Result->getSimpleFusionRingsMatrix(), Result->getNonsimpleFusionRingsMatrix(),
                             no_matrices_output, false);
         }
-        else{ // only soimple computed
+        else{ // only simple computed
             Matrix<Integer> Zero;
             write_fusion_files(Result->getFusionBasicCone(),name, Result->isComputed(ConeProperty::SimpleFusionRings),
                             Result->isComputed(ConeProperty::NonsimpleFusionRings), Result->getEmbeddingDim(),
@@ -2047,6 +2055,11 @@ void write_fusion_files(const FusionBasic fusion_basic, const string& name, cons
     if (out.fail()) {
         throw BadInputException("Cannot write to output file. Typo in directory name?");
     }
+    if(!RenfDataOutput.empty()){
+        out << "Real embedded number field" << endl;
+        out << "min_poly (" << RenfDataOutput[0] << ") embedding " << RenfDataOutput[1] << std::endl
+           << std::endl;
+    }
 
     FusionComp<Integer> fusion(fusion_basic);
 
@@ -2090,9 +2103,9 @@ void write_fusion_files(const FusionBasic fusion_basic, const string& name, cons
 
         vector<Integer> dehom(embdim);
         dehom.back() = 1;
-        out << "Embedding dimension = " << embdim << endl;
+        out << "embedding dimension = " << embdim << endl;
         out << endl;
-        out << "dehomogenization" << endl;
+        out << "dehomogenization:" << endl;
         out << dehom;
     }
 

@@ -256,8 +256,9 @@ enum Enum {
     FixedPrecision,
     DistributedComp,
     NoPatching,
+    Patching,
     NoCoarseProjection,
-    MaxDegRepresentations,
+    MaxDegRepresentations,  // npot implemented yet
     UseWeightsPatching,
     NoWeights,
     LinearOrderPatches,
@@ -357,14 +358,14 @@ class ConeProperties {
     void set_preconditions(bool inhomogeneous, bool numberfield);  // activate properties which are needed implicitly
     // void prepare_compute_options(bool inhomogeneous, bool numberfield);
     void check_sanity(bool inhomogeneous);
-    void set_fusion_default(const bool has_candidate);
+    void set_fusion_default(const bool has_candidate, const bool fas_spins);
     void set_fusion_partition_default();
 
     void preconditions_and_check_series_goals();
 
     void check_conflicting_variants();
     void check_conflicting_fusion_variants();
-    void check_Q_permissible(bool after_implications);
+    void check_Q_permissible(bool after_implications) const;
     void check_monoid_goals() const;
     void check_lattice_ideal_goals() const;
     void check_fusion_ring_props() const;
@@ -386,7 +387,9 @@ std::ostream& operator<<(std::ostream&, const ConeProperties&);
 OutputType::Enum output_type(ConeProperty::Enum);
 
 ConeProperties all_options();                                // returns cps with the options set
-ConeProperties all_goals();                                  // returns cps with the options set
+ConeProperties all_goals();
+ConeProperties all_Q_permissible();
+// returns cps with the options set
 ConeProperties all_full_cone_goals(bool renf);               // returns the goals controlling compute_full_cone()
 ConeProperties all_goals_using_grading(bool inhomogeneous);  // returns the goals which depend on grading
 ConeProperties only_homogeneous_props();

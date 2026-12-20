@@ -177,6 +177,7 @@ ConeProperties all_options() {
     ret.set(ConeProperty::NoHeuristicMinimization);
     ret.set(ConeProperty::WritePreComp); // is not really an option, but taken care of in options.h
     ret.set(ConeProperty::NoPatching);
+    ret.set(ConeProperty::Patching);
     ret.set(ConeProperty::NoCoarseProjection);
     ret.set(ConeProperty::SingleLatticePointInternal);
     ret.set(ConeProperty::MaxDegRepresentations);
@@ -189,6 +190,8 @@ ConeProperties all_options() {
     ret.set(ConeProperty::DistributedComp);
     ret.set(ConeProperty::UseModularGrading);
     ret.set(ConeProperty::ExploitAutomsVectors);
+    ret.set(ConeProperty::FusionData);
+    ret.set(ConeProperty::InductionMatrices);
     return ret;
 }
 
@@ -383,6 +386,12 @@ void ConeProperties::check_fusion_ring_props() const{
     copy.reset(ConeProperty::ModularGradings);
     copy.reset(ConeProperty::UseModularGrading);
     copy.reset(ConeProperty::NoEmptyOutput);
+    copy.reset(ConeProperty::NoPatching);
+    copy.reset(ConeProperty::Patching);
+    copy.reset(ConeProperty::NoCoarseProjection);
+    copy.reset(ConeProperty::SupportHyperplanes);
+    copy.reset(ConeProperty::Sublattice);
+    copy.reset(ConeProperty::AffineDim);
 
 
     if (copy.any()) {
@@ -457,24 +466,34 @@ size_t ConeProperties::count() const {
     return CPs.count();
 }
 
-void ConeProperties::set_fusion_default(const bool has_subring) {
+void ConeProperties::set_fusion_default(const bool has_subring, const bool has_spins) {
 
     if(CPs.test(ConeProperty::LatticePoints) || CPs.test(ConeProperty::FusionRings)
         || CPs.test(ConeProperty::SimpleFusionRings) || CPs.test(ConeProperty::NonsimpleFusionRings)
-         || CPs.test(ConeProperty::FusionData) || CPs.test(ConeProperty::SingleFusionRing) || CPs.test(ConeProperty::InductionMatrices) )
+          || CPs.test(ConeProperty::SingleFusionRing) )
         return;
     if(CPs.test(ConeProperty::DefaultMode)){
         if(has_subring)
             CPs.set(ConeProperty::SimpleFusionRings);
-        else
-            CPs.set(ConeProperty::FusionRings);
+        else{
+            if(has_spins)
+                CPs.set(ConeProperty::LatticePoints);
+            else
+                CPs.set(ConeProperty::FusionRings);
+        }
         CPs.reset(ConeProperty::DefaultMode);
     }
 }
 
 void ConeProperties::set_fusion_partition_default() {
 
-    if(CPs.test(ConeProperty::LatticePoints))
+    if(CPs.test(ConeProperty::FusionRings) || CPs.test(ConeProperty::SimpleFusionRings)
+        || CPs.test(ConeProperty::SingleFusionRing) || CPs.test(ConeProperty::FusionData)
+        || CPs.test(ConeProperty::InductionMatrices)
+    )
+        throw BadInputException("FusionRings and variants not allowed with partition input" );
+
+    if(CPs.test(ConeProperty::LatticePoints) || CPs.test(ConeProperty::SingleLatticePoint))
         return;
     if(CPs.test(ConeProperty::DefaultMode)){
         CPs.set(ConeProperty::SingleLatticePoint);
@@ -508,14 +527,6 @@ void ConeProperties::set_preconditions(bool inhomogeneous, bool numberfield) {
         CPs.set(ConeProperty::FusionRings);
     }
 
-    if(CPs.test(ConeProperty::InductionMatrices) && !CPs.test(ConeProperty::SimpleFusionRings)){
-        CPs.set(ConeProperty::FusionRings);
-    }
-
-    if(CPs.test(ConeProperty::FusionData) && !CPs.test(ConeProperty::SimpleFusionRings)){
-        CPs.set(ConeProperty::FusionRings);
-    }
-
     // if(CPs.test(ConeProperty::FusionRings) || CPs.test(ConeProperty::SimpleFusionRings))
     //    CPs.set(ConeProperty::LatticePoints); // LatticePoints will be disabled later
 
@@ -546,10 +557,6 @@ void ConeProperties::set_preconditions(bool inhomogeneous, bool numberfield) {
     // unimodular triangulation ==> HilbertBasis
     if (CPs.test(ConeProperty::UnimodularTriangulation))
         CPs.set(ConeProperty::HilbertBasis);
-
-    // lattice point  triangulation ==> LatticePoints
-    if (CPs.test(ConeProperty::LatticePointTriangulation))
-        CPs.set(ConeProperty::LatticePoints);
 
     // RenfVolume ==> Volume
     if (CPs.test(ConeProperty::RenfVolume)) {
@@ -683,13 +690,16 @@ void ConeProperties::set_preconditions(bool inhomogeneous, bool numberfield) {
         CPs.set(ConeProperty::SupportHyperplanes);
 
     // ConeDecomposition ==> Triangulation
-    if (CPs.test(ConeProperty::ConeDecomposition))
+    if (CPs.test(ConeProperty::ConeDecomposition)){
         CPs.set(ConeProperty::Triangulation);
+        CPs.set(ConeProperty::NoSubdivision);
+    }
 
     // Stanley decompition  ==> Triangulation
     if (CPs.test(ConeProperty::StanleyDec)) {
         CPs.set(ConeProperty::Triangulation);
         CPs.set(ConeProperty::BasicStanleyDec);
+        CPs.set(ConeProperty::NoSubdivision);
     }
 
     if (CPs.test(ConeProperty::PlacingTriangulation)) {
@@ -718,9 +728,11 @@ void ConeProperties::set_preconditions(bool inhomogeneous, bool numberfield) {
     if (CPs.test(ConeProperty::Rank))
         CPs.set(ConeProperty::Sublattice);
 
-    // we want an ordinary triangulation if one is asked for
-    if (CPs.test(ConeProperty::BasicTriangulation) && !numberfield)
+    /*/
+    / we want an ordinary triangulation if one is asked for
+    if (CPs.test(ConeProperty::BasicTriangulation)) // && !numberfield)?????
         CPs.set(ConeProperty::NoSubdivision);
+    */
 
     // Volume + Integral ==> NoGradingDenom
     if (CPs.test(ConeProperty::Volume) || CPs.test(ConeProperty::Integral)) {
@@ -831,90 +843,107 @@ void ConeProperties::check_compatibility_with_polynomial_constraints(bool inhomo
     }
 }
 
-void ConeProperties::check_Q_permissible(bool after_implications) {
-    ConeProperties copy(*this);
-    copy.reset(ConeProperty::SupportHyperplanes);
-    copy.reset(ConeProperty::ExtremeRays);
-    copy.reset(ConeProperty::VerticesOfPolyhedron);
-    copy.reset(ConeProperty::KeepOrder);
-    copy.reset(ConeProperty::Triangulation);
-    copy.reset(ConeProperty::BasicTriangulation);
-    copy.reset(ConeProperty::LatticePointTriangulation);
-    copy.reset(ConeProperty::AllGeneratorsTriangulation);
-    copy.reset(ConeProperty::PullingTriangulation);
-    copy.reset(ConeProperty::PlacingTriangulation);
-    copy.reset(ConeProperty::ConeDecomposition);
-    copy.reset(ConeProperty::DefaultMode);
-    copy.reset(ConeProperty::Generators);
-    copy.reset(ConeProperty::Sublattice);
-    copy.reset(ConeProperty::WritePreComp);
-    copy.reset(ConeProperty::MaximalSubspace);
-    copy.reset(ConeProperty::Equations);
-    copy.reset(ConeProperty::Dehomogenization);
-    copy.reset(ConeProperty::Rank);
-    copy.reset(ConeProperty::EmbeddingDim);
-    copy.reset(ConeProperty::IsPointed);
-    copy.reset(ConeProperty::IsInhomogeneous);
-    copy.reset(ConeProperty::IsEmptySemiOpen);
-    copy.reset(ConeProperty::AffineDim);
-    copy.reset(ConeProperty::ModuleGenerators);
-    copy.reset(ConeProperty::Deg1Elements);
-    copy.reset(ConeProperty::Volume);
-    copy.reset(ConeProperty::RenfVolume);
-    copy.reset(ConeProperty::IntegerHull);
-    copy.reset(ConeProperty::TriangulationDetSum);
-    copy.reset(ConeProperty::LatticePoints);
-    copy.reset(ConeProperty::TriangulationSize);
-    copy.reset(ConeProperty::NoGradingDenom);
-    copy.reset(ConeProperty::NumberLatticePoints);
-    copy.reset(ConeProperty::EuclideanVolume);
-    copy.reset(ConeProperty::RecessionRank);
-    copy.reset(ConeProperty::ProjectCone);
-    copy.reset(ConeProperty::NoBottomDec);
-    copy.reset(ConeProperty::BottomDecomposition);
-    copy.reset(ConeProperty::GradingIsPositive);
-    copy.reset(ConeProperty::VerticesFloat);
-    copy.reset(ConeProperty::SuppHypsFloat);
-    copy.reset(ConeProperty::ExtremeRaysFloat);
-    copy.reset(ConeProperty::FaceLattice);
-    copy.reset(ConeProperty::FVector);
-    copy.reset(ConeProperty::Incidence);
-    copy.reset(ConeProperty::DualFaceLattice);
-    copy.reset(ConeProperty::DualFVector);
-    copy.reset(ConeProperty::DualIncidence);
-    copy.reset(ConeProperty::FaceLatticeOrbits);
-    copy.reset(ConeProperty::FVectorOrbits);
-    copy.reset(ConeProperty::DualFaceLatticeOrbits);
-    copy.reset(ConeProperty::DualFVectorOrbits);
-    copy.reset(ConeProperty::AmbientAutomorphisms);
-    copy.reset(ConeProperty::InputAutomorphisms);
-    copy.reset(ConeProperty::Automorphisms);
-    copy.reset(ConeProperty::CombinatorialAutomorphisms);
-    copy.reset(ConeProperty::EuclideanAutomorphisms);
-    copy.reset(ConeProperty::Dynamic);
-    copy.reset(ConeProperty::Static);
-    copy.reset(ConeProperty::TestLargePyramids);
-    copy.reset(ConeProperty::TestSmallPyramids);
-    copy.reset(ConeProperty::FullConeDynamic);
-    copy.reset(ConeProperty::ExcludedFaces);
-    copy.reset(ConeProperty::GroebnerBasis);
-    copy.reset(ConeProperty::MarkovBasis);
-    copy.reset(ConeProperty::SingleLatticePoint);
-    copy.reset(ConeProperty::SingleLatticePointInternal);
-    copy.reset(ConeProperty::NoCoarseProjection);
-    copy.reset(ConeProperty::NoPatching);
-    copy.reset(ConeProperty::FusionRings);
-    copy.reset(ConeProperty::SimpleFusionRings);
-    copy.reset(ConeProperty::NonsimpleFusionRings);
-    copy.reset(ConeProperty::SingleFusionRing);
-    copy.reset(ConeProperty::FusionData);
-    copy.reset(ConeProperty::ShortInt);
-    copy.reset(ConeProperty::NoHeuristicMinimization);
-    if (after_implications) {
-        copy.reset(ConeProperty::Multiplicity);
-        copy.reset(ConeProperty::Grading);
-    }
+ConeProperties all_Q_permissible(){
+    ConeProperties ret;
+    ret.set(ConeProperty::SupportHyperplanes);
+    ret.set(ConeProperty::ExtremeRays);
+    ret.set(ConeProperty::VerticesOfPolyhedron);
+    ret.set(ConeProperty::KeepOrder);
+    ret.set(ConeProperty::Triangulation);
+    ret.set(ConeProperty::BasicTriangulation);
+    ret.set(ConeProperty::LatticePointTriangulation);
+    ret.set(ConeProperty::AllGeneratorsTriangulation);
+    ret.set(ConeProperty::PullingTriangulation);
+    ret.set(ConeProperty::PlacingTriangulation);
+    ret.set(ConeProperty::ConeDecomposition);
+    ret.set(ConeProperty::DefaultMode);
+    ret.set(ConeProperty::Generators);
+    ret.set(ConeProperty::Sublattice);
+    ret.set(ConeProperty::WritePreComp);
+    ret.set(ConeProperty::MaximalSubspace);
+    ret.set(ConeProperty::Equations);
+    ret.set(ConeProperty::Dehomogenization);
+    ret.set(ConeProperty::Rank);
+    ret.set(ConeProperty::EmbeddingDim);
+    ret.set(ConeProperty::IsPointed);
+    ret.set(ConeProperty::IsInhomogeneous);
+    ret.set(ConeProperty::IsEmptySemiOpen);
+    ret.set(ConeProperty::AffineDim);
+    ret.set(ConeProperty::ModuleGenerators);
+    ret.set(ConeProperty::Deg1Elements);
+    ret.set(ConeProperty::Volume);
+    ret.set(ConeProperty::RenfVolume);
+    ret.set(ConeProperty::IntegerHull);
+    ret.set(ConeProperty::TriangulationDetSum);
+    ret.set(ConeProperty::LatticePoints);
+    ret.set(ConeProperty::TriangulationSize);
+    ret.set(ConeProperty::NoGradingDenom);
+    ret.set(ConeProperty::NumberLatticePoints);
+    ret.set(ConeProperty::EuclideanVolume);
+    ret.set(ConeProperty::RecessionRank);
+    ret.set(ConeProperty::ProjectCone);
+    ret.set(ConeProperty::NoBottomDec);
+    ret.set(ConeProperty::BottomDecomposition);
+    ret.set(ConeProperty::GradingIsPositive);
+    ret.set(ConeProperty::VerticesFloat);
+    ret.set(ConeProperty::SuppHypsFloat);
+    ret.set(ConeProperty::ExtremeRaysFloat);
+    ret.set(ConeProperty::FaceLattice);
+    ret.set(ConeProperty::FVector);
+    ret.set(ConeProperty::Incidence);
+    ret.set(ConeProperty::DualFaceLattice);
+    ret.set(ConeProperty::DualFVector);
+    ret.set(ConeProperty::DualIncidence);
+    ret.set(ConeProperty::FaceLatticeOrbits);
+    ret.set(ConeProperty::FVectorOrbits);
+    ret.set(ConeProperty::DualFaceLatticeOrbits);
+    ret.set(ConeProperty::DualFVectorOrbits);
+    ret.set(ConeProperty::AmbientAutomorphisms);
+    ret.set(ConeProperty::InputAutomorphisms);
+    ret.set(ConeProperty::Automorphisms);
+    ret.set(ConeProperty::CombinatorialAutomorphisms);
+    ret.set(ConeProperty::EuclideanAutomorphisms);
+    ret.set(ConeProperty::Dynamic);
+    ret.set(ConeProperty::Static);
+    ret.set(ConeProperty::TestLargePyramids);
+    ret.set(ConeProperty::TestSmallPyramids);
+    ret.set(ConeProperty::FullConeDynamic);
+    ret.set(ConeProperty::ExcludedFaces);
+    ret.set(ConeProperty::GroebnerBasis);
+    ret.set(ConeProperty::MarkovBasis);
+    ret.set(ConeProperty::SingleLatticePoint);
+    ret.set(ConeProperty::SingleLatticePointInternal);
+    ret.set(ConeProperty::NoCoarseProjection);
+    ret.set(ConeProperty::NoPatching);
+    ret.set(ConeProperty::Patching);
+    ret.set(ConeProperty::FusionRings);
+    ret.set(ConeProperty::SimpleFusionRings);
+    ret.set(ConeProperty::NonsimpleFusionRings);
+    ret.set(ConeProperty::SingleFusionRing);
+    ret.set(ConeProperty::FusionData);
+    ret.set(ConeProperty::ShortInt);
+    ret.set(ConeProperty::NoHeuristicMinimization);
+    ret.set(ConeProperty::NoSubdivision);
+    ret.set(ConeProperty::Multiplicity);
+    ret.set(ConeProperty::Grading);
+    ret.set(ConeProperty::InductionMatrices);
+    ret.set(ConeProperty::ModularGradings);
+    ret.set(ConeProperty::UseWeightsPatching);
+    ret.set(ConeProperty::CongOrderPatches);
+    ret.set(ConeProperty::NoWeights);
+    ret.set(ConeProperty::LinearOrderPatches);
+    ret.set(ConeProperty::DistributedComp);
+    return ret;
+}
 
+void ConeProperties::check_Q_permissible(bool after_implications) const {
+
+    if (after_implications) {
+        if(test(ConeProperty::Multiplicity) || test(ConeProperty::Grading))
+            throw BadInputException("Grading and Multiplicity not allowed for field coefficients");
+    }
+    ConeProperties copy(*this);
+    copy.reset(all_Q_permissible());
     if (copy.any()) {
         errorOutput() << copy << endl;
         throw BadInputException("Cone Property in last line not allowed for field coefficients");
@@ -967,7 +996,8 @@ void ConeProperties::check_conflicting_variants() {
         (CPs.test(ConeProperty::LinearOrderPatches) && CPs.test(ConeProperty::CongOrderPatches)) ||
         (CPs.test(ConeProperty::LatticePoints) && CPs.test(ConeProperty::SingleLatticePoint) ) ||
         // (CPs.test(ConeProperty::Symmetrize) && CPs.test(ConeProperty::SignedDec)) ||
-        (CPs.test(ConeProperty::Dynamic) && CPs.test(ConeProperty::Static) )
+        (CPs.test(ConeProperty::Dynamic) && CPs.test(ConeProperty::Static) ) ||
+        ((CPs.test(ConeProperty::NoPatching) || CPs.test(ConeProperty::NoCoarseProjection)) && CPs.test(ConeProperty::Patching) )
     )
         throw BadInputException("Contradictory algorithmic variants in options.");
 
@@ -1211,6 +1241,7 @@ vector<string> initializeCPN() {
     CPN.at(ConeProperty::NoHeuristicMinimization) = "NoHeuristicMinimization";
     CPN.at(ConeProperty::DegLex) = "DegLex";
     CPN.at(ConeProperty::NoPatching) = "NoPatching";
+    CPN.at(ConeProperty::Patching) = "Patching";
     CPN.at(ConeProperty::NoCoarseProjection) = "NoCoarseProjection";
     CPN.at(ConeProperty::SingleLatticePoint) = "SingleLatticePoint";
     CPN.at(ConeProperty::SingleLatticePointInternal) = "SingleLatticePointInternal";
@@ -1232,7 +1263,7 @@ vector<string> initializeCPN() {
     CPN.at(ConeProperty::UseModularGrading) = "UseModularGrading";
 
     // detect changes in size of Enum, to remember to update CPN!
-    static_assert(ConeProperty::EnumSize == 169,"ConeProperties Enum size does not fit! Update cone_property.cpp!");
+    static_assert(ConeProperty::EnumSize == 170,"ConeProperties Enum size does not fit! Update cone_property.cpp!");
     // assert all fields contain an non-empty string
     for (size_t i = 0; i < ConeProperty::EnumSize; i++) {
         // bstd::cout << "iii " << i << "  " << CPN.at(i) << endl;

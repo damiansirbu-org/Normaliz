@@ -85,13 +85,13 @@ typedef struct timeval {
 namespace libnormaliz {
 using eantic::renf_class;
 using eantic::renf_elem_class;
-typedef boost::intrusive_ptr<const renf_class> renf_class_shared;
+typedef boost::intrusive_ptr<const renf_class> renf_class_ptr;
 }  // namespace libnormaliz
 #else
 namespace libnormaliz {
 typedef long renf_elem_class;
 struct renf_class {};
-typedef renf_class* renf_class_shared;
+typedef renf_class* renf_class_ptr;
 }  // namespace libnormaliz
 #endif
 
@@ -109,7 +109,6 @@ typedef unsigned short shortkey_t;
 NORMALIZ_DLL_EXPORT extern bool verbose;
 NORMALIZ_DLL_EXPORT extern bool running_input_file;
 NORMALIZ_DLL_EXPORT extern bool constructor_verbose;
-NORMALIZ_DLL_EXPORT extern bool polynomial_verbose;
 NORMALIZ_DLL_EXPORT extern bool talkative;
 NORMALIZ_DLL_EXPORT extern size_t GMP_mat, GMP_hyp, GMP_scal_prod;
 NORMALIZ_DLL_EXPORT extern size_t TotDet;
@@ -119,7 +118,6 @@ NORMALIZ_DLL_EXPORT extern bool int_max_value_dual_long_long_computed;
 NORMALIZ_DLL_EXPORT extern bool int_max_value_primary_long_computed;
 NORMALIZ_DLL_EXPORT extern bool int_max_value_primary_long_long_computed;
 NORMALIZ_DLL_EXPORT extern bool output_on_interrupt;
-NORMALIZ_DLL_EXPORT extern bool no_coord_transf;
 NORMALIZ_DLL_EXPORT extern bool write_lp_file;
 NORMALIZ_DLL_EXPORT extern bool no_empty_output;
 
@@ -160,7 +158,6 @@ NORMALIZ_DLL_EXPORT extern long full_cone_recursion_level;
 /* set the verbose default value */
 bool setVerboseDefault(bool v);
 void suppressNextConstructorVerbose();
-bool setPolynomialVerbose(bool onoff);
 bool setTalkativeDefault(bool v);
 /* methods to set and use the output streams */
 void setVerboseOutput(std::ostream&);
@@ -203,24 +200,14 @@ NORMALIZ_DLL_EXPORT extern size_t verb_length; // helps in verrbose output
 NORMALIZ_DLL_EXPORT extern std::string global_project;
 NORMALIZ_DLL_EXPORT extern std::string lat_file_name;
 
-// The following hold data read from the input file, used inside fusion.cp
-/*
-NORMALIZ_DLL_EXPORT extern std::vector<key_t> fusion_type_coinc_from_input;
-NORMALIZ_DLL_EXPORT extern std::string fusion_type_from_input;
-NORMALIZ_DLL_EXPORT extern std::vector<key_t> fusion_duality_from_input;
-NORMALIZ_DLL_EXPORT extern std::vector<key_t> candidate_subring_from_input;
-NORMALIZ_DLL_EXPORT extern std::vector<key_t> fusion_type_for_partition_from_input;
-NORMALIZ_DLL_EXPORT extern bool fusion_commutative_from_input;
-*/
 NORMALIZ_DLL_EXPORT extern bool write_fusion_mult_tables_from_input;
-// void set_global_fusion_data();
-// void reset_global_fusion_data();
-/*
-NORMALIZ_DLL_EXPORT extern bool write_fusion_mult_tables_from_input;
-void set_global_fusion_data();
-void reset_global_fusion_data();
-*/
 
+/*
+#ifdef  ENFNORMALIZ
+void setGlobalRenf(const renf_class_ptr* Renf);
+NORMALIZ_DLL_EXPORT extern renf_class_ptr* GlobalRenf;
+#endif
+*/
 
 } /* end namespace libnormaliz */
 

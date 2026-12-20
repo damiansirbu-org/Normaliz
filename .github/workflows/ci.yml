@@ -1,8 +1,18 @@
 name: Run tests
 
 on:
-  - push
-  - pull_request
+  pull_request:
+  push:
+    branches:
+      - 'master'
+    tags: '*'
+
+concurrency:
+  # group by workflow and ref; the last slightly strange component ensures that for pull
+  # requests, we limit to 1 concurrent job, but for the default repository branch we don't
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.ref_name != github.event.repository.default_branch || github.run_number }}
+  # Cancel intermediate builds, but only if it is a pull request build.
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
 
 jobs:
 
@@ -12,7 +22,7 @@ jobs:
       BUILDSYSTEM: "makedistcheck-cocoa"
       NO_COVERAGE: "1"
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
         with:
           # For Codecov, we must also fetch the parent of the HEAD commit to
           # be able to properly deal with PRs / merges
@@ -46,7 +56,7 @@ jobs:
       NO_OPENMP: "1"
       NMZ_COMPILER: "clang++"
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
         with:
           # For Codecov, we must also fetch the parent of the HEAD commit to
           # be able to properly deal with PRs / merges
@@ -79,7 +89,7 @@ jobs:
     env:
       BUILDSYSTEM: "eantic-nauty-cocoa-extended"
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
         with:
           # For Codecov, we must also fetch the parent of the HEAD commit to
           # be able to properly deal with PRs / merges
@@ -97,6 +107,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install libgmp-dev libmpfr-dev libboost-all-dev
+          python -m pip install gcovr
           ./install_scripts_opt/install_nmz_nauty.sh
           ./install_scripts_opt/install_eantic_with_prerequisites.sh
           ./install_scripts_opt/install_nmz_cocoa.sh
@@ -114,8 +125,31 @@ jobs:
         run: .github/workflows/.github-ci-build_check.sh
       # - name: "Setup tmate session"
       #   uses: mxschmitt/action-tmate@v3
+      - name: "Collect coverage data"
+        run: |
+          gcovr --version
+          rm -f *-conftest.gcno
+          find . -type f \( -name '*.gcno' -o -name '*.gcda' \) -print
+          # The 'suspicious_hits.warn_once_per_file' line is meant to
+          # handle GCC bug 68080 without hiding unrelated parse errors
+          gcovr \
+            --root . \
+            --filter 'source/' \
+            --exclude 'source/maxsimplex/' \
+            --exclude 'source/dynamic/' \
+            --exclude-throw-branches \
+            --gcov-ignore-parse-errors suspicious_hits.warn_once_per_file \
+            --xml-pretty \
+            --output coverage.xml \
+            --print-summary
       - name: "Upload coverage data to Codecov"
-        uses: codecov/codecov-action@v3
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.xml
+          disable_search: true
+          fail_ci_if_error: true
+          verbose: true
 
   eantic-nauty-notls-cocoa:
     runs-on: ubuntu-latest
@@ -123,7 +157,7 @@ jobs:
       BUILDSYSTEM: "eantic-nauty-notls-cocoa"
       NO_COVERAGE: "1"
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
         with:
           # For Codecov, we must also fetch the parent of the HEAD commit to
           # be able to properly deal with PRs / merges
@@ -168,7 +202,7 @@ jobs:
       NO_COVERAGE: "1"
       NMZ_COMPILER: "clang++"
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
         with:
           # For Codecov, we must also fetch the parent of the HEAD commit to
           # be able to properly deal with PRs / merges
@@ -214,7 +248,7 @@ jobs:
       CONFIGURE_FLAGS: "--enable-openmp"
       NO_COVERAGE: "1"
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
       - name: "Install homebrew packages"
         run: |
           brew install autoconf automake libtool gmp llvm libomp boost diffutils
@@ -238,20 +272,20 @@ jobs:
       # - name: "Setup tmate session"
       #   uses: mxschmitt/action-tmate@v3
       - name: "Archive MacOS binary"
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: MacOSbinary.zip
           path: local/bin/MacOSbinary.zip
 
   cocoa-eantic-nauty-static-Intel:
-    runs-on: macos-13
+    runs-on: macos-15-intel
     env:
       BUILDSYSTEM: "cocoa-eantic-nauty-static-Intel"
       CONFIGURE_FLAGS: "--enable-openmp"
       NO_COVERAGE: "1"
       INTEL: "1"
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
       - name: "Install homebrew packages"
         run: |
           brew install autoconf automake libtool gmp llvm libomp boost diffutils
@@ -275,7 +309,7 @@ jobs:
       # - name: "Setup tmate session"
       #   uses: mxschmitt/action-tmate@v3
       - name: "Archive MacOS binary"
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: MacOSbinary-Intel.zip
           path: local/bin/MacOSbinary-Intel.zip
@@ -287,10 +321,10 @@ jobs:
       NO_COVERAGE: "1"
       NO_OPENMP: "1"
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
       - name: "Install homebrew packages"
         run: |
-          brew install autoconf automake libtool gmp boost diffutils
+          brew install autoconf automake libtool gmp boost ## diffutils
       - name: "Install prerequisites"
         run: |
           ./install_scripts_opt/install_eantic_with_prerequisites.sh
@@ -315,7 +349,7 @@ jobs:
       BUILDSYSTEM: "nauty"
       NO_COVERAGE: "1"
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
       - name: "Install homebrew packages"
         run: |
           brew install autoconf automake libtool diffutils
@@ -346,7 +380,7 @@ jobs:
       CONFIGURE_FLAGS: "--enable-openmp"
       NO_COVERAGE: "1"
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
       - name: "Install homebrew packages"
         run: |
           brew install autoconf automake libtool boost llvm diffutils

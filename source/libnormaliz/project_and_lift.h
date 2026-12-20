@@ -43,7 +43,13 @@ const size_t max_nr_new_latt_points_total = 100000; // before we go one level up
 const size_t max_nr_new_latt_points_patching = 4000; // the same for patching
 const size_t nr_extensions_for_elimination_equs = 10000;
 const size_t nr_extensions_for_elimination_inequs = 10000;
-const size_t nr_extensions_for_elimination_automs = 10000;
+const size_t nr_extensions_for_elimination_automs = 1000;
+
+template <typename Integer>
+struct latt_spin {
+    vector<Integer> latt;
+    dynamic_bitset active_spins;
+};
 
 // the project-and-lift algorithm for lattice points in a polytope
 
@@ -60,6 +66,10 @@ class ProjectAndLift {
     size_t nr_extensions_for_elimination_equs;
     size_t nr_extensions_for_elimination_inequs;
     size_t nr_extensions_for_elimination_automs;
+
+    size_t old_min_fall_back;
+
+    vector<size_t> latt_poimts_reaching_level;
 
     list<vector<IntegerRet> > start_list; // list of lattice points to start from
                                           // and to be lifted to full dimension
@@ -94,6 +104,9 @@ class ProjectAndLift {
     vector<IntegerRet> excluded_point;
     IntegerRet GD;
 
+    IntegerRet SpinDenom;
+    Matrix<IntegerRet> Spins;
+
     OurPolynomialSystem<IntegerRet> PolyEquations;
     OurPolynomialSystem<IntegerRet> PolyInequalities;
     OurPolynomialSystem<IntegerRet> RestrictablePolyInequs;
@@ -122,9 +135,11 @@ class ProjectAndLift {
     bool cong_order_patches;
     bool first_solution_printed;
     bool fusion_rings_computation;
+    bool forced_patching;
     bool stored_local_solutions;
     bool use_short_int;
     bool no_heuristic_minimization;
+    bool has_AMV_constraints;
 
     bool system_unsolvable;
 
@@ -148,7 +163,7 @@ class ProjectAndLift {
     // data for patching method
     vector<dynamic_bitset> Indicator; // indicaor of nonzero coordinates in inequality
     dynamic_bitset upper_bounds; // indicator of inequalities giving upper boounds
-    dynamic_bitset max_sparse; // indicator of inequalities used in covering by "sparse" inequalities
+    // dynamic_bitset max_sparse; // indicator of inequalities used in covering by "sparse" inequalities
 
     // data for patching depending on coordinates
     vector<key_t> InsertionOrderPatches;
@@ -165,15 +180,22 @@ class ProjectAndLift {
     vector<vector<key_t > > AllCoveredKeyInverse;  // ionverse key
     vector<dynamic_bitset > AllPatches; // patches associated with the coordinates
     vector<ProjectAndLift<IntegerPL, IntegerRet> > AllLocalPL;
-    dynamic_bitset active_coords;
+    // dynamic_bitset active_coords;
 
     vector<vector<OurPolynomialCong<IntegerRet> > > AllCongsRestricted; // the congruences that can be restrictd to the unions of patches built successively
     vector< vector < pair<OurPolynomial<IntegerRet>, OurPolynomial<IntegerRet> > > > AllPolyEqus; // indexed by coord, poly equs (split into two components) applied with this coord
     vector<OurPolynomialSystem<IntegerRet> > AllPolyInequs; // ditto for inequalities
     vector<vector<key_t> > AllAutoms; // ditto for automorphisms where the key is the index
 
-    vector<vector<vector < pair<OurPolynomial<IntegerRet>, OurPolynomial<IntegerRet> > > > > AllPolyEqusThread; // a copy for each thread
-    vector<vector<OurPolynomialSystem<IntegerRet> > > AllPolyInequsThread; // ditto for inequalities
+    // the dynamic_bitset is the joint support of the components of the vector
+    vector< vector<OurPolynomial<IntegerRet> > > AMV_constraints;
+    vector< dynamic_bitset> AMV_Supps;
+    vector<vector< key_t > > All_AMV_constraint_keys;
+
+    map<vector<unsigned char>, dynamic_bitset> ActiveSpins;
+
+    // vector<vector<vector < pair<OurPolynomial<IntegerRet>, OurPolynomial<IntegerRet> > > > > AllPolyEqusThread; // a copy for each thread
+    // vector<vector<OurPolynomialSystem<IntegerRet> > > AllPolyInequsThread; // ditto for inequalities
 
     dynamic_bitset used_supps; // registers which inequalities are used in the patching process
     dynamic_bitset poly_equs_minimized; // redisters whether the polynomial equations at a coord have been minimized
@@ -182,6 +204,11 @@ class ProjectAndLift {
     vector<dynamic_bitset> CongIndicator; // stores supports of congruences
     Matrix<double> WeightOfCoord;
     Matrix<IntegerPL> DefiningSupps;
+
+    // Measures for efficienvcy of equations, inequalities and automorphisms
+    vector< vector<size_t> > TotalEqusStat;
+    vector< vector<size_t> > TotalInequsStat;
+    vector< vector<size_t> > TotalAutomsStat;
 
     // Matrix<IntegerRet> SavedLocalSolutions;
 
@@ -245,6 +272,25 @@ class ProjectAndLift {
     void compute_local_solutions_for_saving();
     dynamic_bitset ImportedLocalSolutions; // registers the levels with imported local solutions
 
+    bool check_AMV_constraints(const vector<IntegerRet>& LattPoint, const size_t coord,
+                               const dynamic_bitset& old_active_spins,
+                               dynamic_bitset& new_active_spins);
+
+    bool check_AMV_constraints_inner(const vector<OurPolynomial<IntegerRet> >& AMV_c,
+                                dynamic_bitset& active_spins,const IntegerRet& LHS_1,
+                                const vector<IntegerRet>& RHS_vec);
+    /* bool check_AMV_constraints_inner(const vector<IntegerRet>& LattPoint,
+                           const vector<IntegerRet>& spin_candidate,const size_t coord); */
+    dynamic_bitset get_active_spins(const vector<IntegerRet>& LattPoint);
+    // for debugging
+    void check_all_spins(const vector<IntegerRet>& LattPoint, const size_t coord,
+                         const dynamic_bitset& old_active_spins,
+                         const dynamic_bitset& new_active_spins);
+    bool check_spin_inner(const vector<IntegerRet>& LattPoint,
+                          const vector<IntegerRet>& spin_candidate, const size_t coord);
+
+    void set_active_spins(const vector<IntegerRet>& LattPoint, const dynamic_bitset active_spins);
+
     // void make_LLL_coordinates();
 
    public:
@@ -263,6 +309,7 @@ class ProjectAndLift {
     void set_short_int(bool on_off);
     void set_LLL(bool on_off);
     void set_no_relax(bool on_off);
+    void set_forced_patching(bool on_off);
     void set_primitive();
     void set_coord_weights(bool on_off);
     void set_no_weights(bool on_off);
@@ -287,6 +334,9 @@ class ProjectAndLift {
     void put_short_deg1Points_into(vector<vector<short> >& ShortLattPoints); // therefore vector<vector >
     void put_single_point_into(vector<IntegerRet>& LattPoint);
     void get_h_vectors(vector<num_t>& pos, vector<num_t>& neg) const;
+
+    void getResults(Matrix<IntegerRet>& Deg1Ret, size_t& NrLPRet,
+                                vector<num_t>& h_vec_pos, vector<num_t>& h_vec_neg);
 
     size_t getNumberLatticePoints() const;
 
@@ -338,8 +388,7 @@ ProjectAndLift<IntegerPL, IntegerRet>::ProjectAndLift(const ProjectAndLift<Integ
 template <typename Integer>
 vector<Integer> FM_comb(Integer c1, const vector<Integer>& v1, Integer c2, const vector<Integer>& v2, bool& is_zero);
 
-// setup function
-
+// interface from/to cone
 template <typename Integer>
 void project_and_lift(Cone<Integer>&  C, const ConeProperties& ToCompute,
                                      Matrix<Integer>& Deg1,

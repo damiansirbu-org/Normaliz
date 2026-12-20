@@ -28,6 +28,9 @@
 
 #ifdef NMZ_COCOA
 #include "libnormaliz/nmz_integrate.h"
+#include "CoCoA/GlobalManager.H"
+#include "CoCoA/RingQQ.H"
+#include "CoCoA/RingZZ.H"
 #endif
 
 #include "libnormaliz/nmz_polynomial.h"
@@ -76,13 +79,14 @@ void OurTerm<Number>::mon2vars_expos(){
         for(size_t i = 0; i < M.second; ++i)
             vars.push_back(M.first);
     }
+    vars_size = vars.size();
 }
 
 template<typename Number>
 Number OurTerm<Number>::evaluate(const vector<Number>& argument) const{
 
     Number value = coeff;
-    for(size_t i = 0; i < vars.size(); ++i)
+    for(size_t i = 0; i < vars_size; ++i)
         value *= argument[vars[i]];
     return value;
 }
@@ -753,6 +757,7 @@ OurPolynomialSystem<Number> OurPolynomialSystem<Number>::minimize_equations(cons
 template class OurTerm<long>;
 template class OurTerm<long long>;
 template class OurTerm<mpz_class>;
+template class OurTerm<short>;
 #ifdef ENFNORMALIZ
 template class OurTerm<renf_elem_class>;
 #endif
@@ -760,6 +765,7 @@ template class OurTerm<renf_elem_class>;
 template class OurPolynomial<long>;
 template class OurPolynomial<long long>;
 template class OurPolynomial<mpz_class>;
+template class OurPolynomial<short>;
 #ifdef ENFNORMALIZ
 template class OurPolynomial<renf_elem_class>;
 #endif
@@ -767,6 +773,7 @@ template class OurPolynomial<renf_elem_class>;
 template class OurPolynomialCong<long>;
 template class OurPolynomialCong<long long>;
 template class OurPolynomialCong<mpz_class>;
+template class OurPolynomialCong<short>;
 #ifdef ENFNORMALIZ
 template class OurPolynomialCong<renf_elem_class>;
 #endif
@@ -774,6 +781,7 @@ template class OurPolynomialCong<renf_elem_class>;
 template class OurPolynomialSystem<long>;
 template class OurPolynomialSystem<long long>;
 template class OurPolynomialSystem<mpz_class>;
+template class OurPolynomialSystem<short>;
 #ifdef ENFNORMALIZ
 template class OurPolynomialSystem<renf_elem_class>;
 #endif

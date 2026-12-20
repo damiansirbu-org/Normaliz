@@ -25,6 +25,9 @@
 #include "libnormaliz/vector_operations.h"
 #include "libnormaliz/cone.h"
 #include "libnormaliz/input.h"
+#include "libnormaliz/induction.h"
+#include "libnormaliz/nmz_hash.h"
+
 
 namespace libnormaliz{
 using std::vector;
@@ -32,6 +35,8 @@ using std::string;
 using std::list;
 using std::pair;
 //---------------------------------------------------------------------------
+
+// vector<long long> test_v ={ 1,1,1,0,0,0,1,0,1,0,0,1,1,1,1,2,1,1,1,1,1,1,2,2,3,3,1,2,2,3,3,4,4,5,6,7};
 
 // classless functions
 
@@ -42,6 +47,44 @@ void write_control_file(const size_t split_level, const size_t nr_vectors){
 
     SplitData def_split(global_project, split_level, nr_vectors);
     def_split.write_data();
+}
+
+template <typename Integer>
+void write_latt_points(const Matrix<Integer>& StoredLattPoints, const vector<key_t>& CoveredKey){
+    string name = global_project + ".split.vec";
+    ofstream out(name);
+    out<< CoveredKey.size() << endl;
+    out << CoveredKey;
+    out << StoredLattPoints.nr_of_rows() << endl;
+    StoredLattPoints.pretty_print(out);
+    out.close();
+}
+
+template <typename Integer>
+bool read_latt_points(list<vector<Integer> >& ReadLattPoints, size_t EmbDim){
+    string name = global_project + ".split.vec";
+    ifstream in(name);
+    if(!in.is_open())
+        return false;
+    size_t nr_covered_coords;
+    in >> nr_covered_coords;
+    vector<key_t> CoveredKey(nr_covered_coords);
+
+    for(size_t i = 0; i < nr_covered_coords; ++i){
+        in >> CoveredKey[i];
+    }
+    size_t nr_latt_points;
+    in >> nr_latt_points;
+    for(size_t i = 0; i < nr_latt_points; ++i){
+        vector<Integer> lp(EmbDim);
+        for(size_t j = 0; j < nr_covered_coords; ++j){
+            in >> lp[CoveredKey[j]];
+        }
+        ReadLattPoints.emplace_back(lp);
+    }
+    if(!in.good())
+        throw BadInputException("File" + name + " corrupt");
+    return true;
 }
 
 template <typename Integer>
@@ -217,7 +260,7 @@ void ProjectAndLift<IntegerPL,IntegerRet>::check_and_prepare_sparse() {
 
     Indicator.resize(nr_all_supps); // indicaor of nonzero coordinates in inequality
     upper_bounds.resize(nr_all_supps); // indicator of inequalities giving upper boounds
-    max_sparse.resize(nr_all_supps); // indicator of inequalities used in covering by "sparse" inequalities
+    // max_sparse.resize(nr_all_supps); // indicator of inequalities used in covering by "sparse" inequalities
 
     // Congs.debug_print();
 
@@ -250,23 +293,74 @@ void ProjectAndLift<IntegerPL,IntegerRet>::check_and_prepare_sparse() {
 
     sparse = (union_upper_bounds.count() == EmbDim);
 
+    // cout << "EEEEE " << EmbDim << " UUUUU " << union_upper_bounds.count() << endl;
+    // cout << bitset_to_key(union_upper_bounds.flip());
+
     if(!sparse){
         if(verbose)
             verboseOutput() << "System not sparse or only 1 patch" << endl;
         return;
     }
 
+    // now we want to find the sparse upper bounds with maximal support
+    // Good idea ? Not Completely clear, but we do it
+    vector<dynamic_bitset> UpperBoundsIndicator;
+    for(size_t i = 0; i < nr_all_supps; ++i){
+        if(upper_bounds[i])
+            UpperBoundsIndicator.emplace_back(Indicator[i]);
+        else
+            UpperBoundsIndicator.emplace_back(dynamic_bitset(EmbDim));
+    }
+
+    // cout << Indicator;
+    dynamic_bitset max_sparse;
+    maximal_subsets(UpperBoundsIndicator, max_sparse);
+    // cout << "MMMMMM " << bitset_to_key(max_sparse);
+    if(max_sparse.count() == 1 && !fusion_rings_computation && !forced_patching){
+        sparse = false;
+        if(verbose)
+            verboseOutput() << "System not sparse or only 1 patch" << endl;
+        return;
+    }
+
+    // but we check that the coupling of upper bounds is not too tight.
+    // the intersection of two upper bounds should be < 1/2 of each of them.
+    // Note: fusion rings MUST be computed with patching
+    // We try to avoid cases in which the cardinailites are too small
+
+    if(!fusion_rings_computation && !forced_patching){
+        // cout << "MAX " << bitset_to_key(max_sparse) << endl;
+        vector<size_t> card(max_sparse.size());
+        for(size_t i = 0; i < max_sparse.size(); ++i)
+            card[i] = Indicator[i].count();
+        // cout << "CARD " << card;
+        for(size_t i = 0; i < max_sparse.size(); ++i){
+            if(!max_sparse[i])
+                continue;
+            for(size_t j = 0; j < i; ++j){
+                if(!max_sparse[j])
+                    continue;
+                dynamic_bitset intersection = Indicator[i] & Indicator[j];
+                if(intersection.count() > min(card[i]/2, card[j]/2)){
+                    sparse = false;
+                    break;
+                }
+            }
+            if(!sparse)
+                break;
+        }
+        // cout << "SPARSE " << sparse << "  ---  " <<endl;
+    }
+
+    if(!sparse){
+        // cout << "No patching" << endl;
+        if(verbose)
+            verboseOutput() << "No patching since coupling of patches too tight ";
+        return;
+    }
+
     if(verbose)
         verboseOutput() << "Preparing data for patching algorithm " << endl;
-
-    // now we want to find the sparse upper bounds with maximal support
-    vector<dynamic_bitset> help(nr_all_supps); // TODO find them, not only preparation
-    for(size_t i = 0; i < nr_all_supps; ++i){
-        help[i].resize(EmbDim);
-        if(sparse_bounds[i])
-            help[i] = Indicator[i];
-    }
-    dynamic_bitset max_sparse = sparse_bounds; // TODO here they must be found. So far: all
 
     dynamic_bitset covered(EmbDim);  // registers covered coordinates
     covered[0] = 1; // the 0-th coordinate is covered by all local PL
@@ -277,18 +371,18 @@ void ProjectAndLift<IntegerPL,IntegerRet>::check_and_prepare_sparse() {
     AllCoveredKey.resize(EmbDim);
     AllCoveredKeyInverse.resize(EmbDim);
     AllPatches.resize(EmbDim);
-    active_coords.resize(EmbDim);
+    // active_coords.resize(EmbDim);
 
     AllCongsRestricted.resize(EmbDim);
     AllPolyEqus.resize(EmbDim);
-    AllPolyEqusThread.resize(EmbDim);
+    /* AllPolyEqusThread.resize(EmbDim);
     for(auto& T: AllPolyEqusThread)
-        T.resize(omp_get_max_threads());
+        T.resize(omp_get_max_threads());*/
 
     AllPolyInequs.resize(EmbDim);
-    AllPolyInequsThread.resize(EmbDim);
+    /* AllPolyInequsThread.resize(EmbDim);
     for(auto& T: AllPolyInequsThread)
-        T.resize(omp_get_max_threads());
+        T.resize(omp_get_max_threads());*/
     AllAutoms.resize(EmbDim);
 
     NrRemainingLP.resize(EmbDim,0);
@@ -296,6 +390,8 @@ void ProjectAndLift<IntegerPL,IntegerRet>::check_and_prepare_sparse() {
     AllLocalSolutions_by_intersection_and_cong.resize(EmbDim);
     AllLocalSolutions.resize(EmbDim);
     AllShortLocalSolutions.resize(EmbDim);
+
+    All_AMV_constraint_keys.resize(EmbDim);
 
     DefiningSupps.resize(EmbDim);
 
@@ -314,14 +410,20 @@ void ProjectAndLift<IntegerPL,IntegerRet>::check_and_prepare_sparse() {
     // poly_congs_minimized.resize(EmbDim);
     automs_minimized.resize(EmbDim);
 
+    TotalEqusStat.resize(EmbDim);;
+    TotalInequsStat.resize(EmbDim);
+    TotalAutomsStat.resize(EmbDim);;
+
     // First we compute the patches
     for(size_t coord = 1; coord < EmbDim; coord++){
+
         if(covered[coord] == 1)
             continue;
 
+
         INTERRUPT_COMPUTATION_BY_EXCEPTION
 
-        active_coords[coord] = 1;
+        // active_coords[coord] = 1;
 
         key_t next_supp = 0; //  the next inequality we will use // = 0 to makemgcc happy
 
@@ -360,7 +462,7 @@ void ProjectAndLift<IntegerPL,IntegerRet>::check_and_prepare_sparse() {
             if(Congs[k][i] != 0)
                 cong_support[i] = true;
         }
-        CongIndicator.push_back(cong_support);
+        CongIndicator.emplace_back(cong_support);
     }
 
     // we compute basic data for simplicity test
@@ -384,14 +486,63 @@ void ProjectAndLift<IntegerPL,IntegerRet>::check_and_prepare_sparse() {
 
     vector<key_t> old_coord_key;
 
+    //
+    // Making of the AMV constraints
+    //
+
+    has_AMV_constraints = false;
+
+    if(fusion.Spins.nr_of_rows() > 0){
+
+        has_AMV_constraints = true;
+        if(verbose)
+            verboseOutput() << "Prepating Anderson-Moore-Vafa constraints" << endl;
+
+        AMV_constraints = fusion.make_AndersonMooreVafa();
+        if(verbose)
+            verboseOutput() << "Prepared " << AMV_constraints.size() << " Anderson-Moore-Vafa constraints" << endl;
+
+        for(auto& c: AMV_constraints){
+            dynamic_bitset supp(EmbDim);
+            // the last polynomial is t_i + t_j + t_k + t_l
+            for(size_t i = 0; i < c.size() - 1; ++i){
+                supp |= c[i].support;
+                /* if(i < c.size() -1)
+                    c[i].vectorize_deg_2(); */
+            }
+            AMV_Supps.push_back(supp);
+        }
+
+        mpz_class SpinDenom_mpz = 1;
+        for(size_t i = 0; i < fusion.Spins.nr_of_rows(); ++i){
+            for(size_t j = 0; j < fusion.Spins.nr_of_columns(); ++j){
+                SpinDenom_mpz = libnormaliz::lcm(SpinDenom_mpz, fusion.Spins[i][j].get_den());
+            }
+        }
+        Spins.resize(fusion.Spins.nr_of_rows(), EmbDim);
+        for(size_t i = 0; i < fusion.Spins.nr_of_rows(); ++i){
+            for(size_t j = 0; j < fusion.Spins.nr_of_columns(); ++j){
+                mpq_class h = fusion.Spins[i][j] * SpinDenom_mpz ;
+                Spins[i][j] = convertTo<IntegerRet>(h.get_num());
+            }
+        }
+        SpinDenom = convertTo<IntegerRet>(SpinDenom_mpz);
+        // cout << "DDDDDDDDD " << SpinDenom << endl;
+        // fusion.Spins.debug_print('F');
+        // Spins.debug_print();
+
+    }
+    // AMV_constraints done
+
     for(auto& coord: InsertionOrderPatches){
 
         // now we want to build "local" systems
-        // First we add was is is contained in AllPatches[coord]
+        // First we add what is is contained in AllPatches[coord],
+        // the indicator of the current patch
         vector<key_t> relevant_supps_now;
         for(size_t i = 0; i < nr_all_supps; ++i){
             if(Indicator[i].is_subset_of(AllPatches[coord])){
-                relevant_supps_now.push_back(i);
+                relevant_supps_now.emplace_back(i);
                 used_supps[i] = 1;
             }
         }
@@ -399,7 +550,7 @@ void ProjectAndLift<IntegerPL,IntegerRet>::check_and_prepare_sparse() {
         // next we add what is implied by other upper bounds
         for(size_t i = 0; i < nr_all_supps; ++i){
             if(!used_supps[i] && upper_bounds[i]){
-                relevant_supps_now.push_back(i);
+                relevant_supps_now.emplace_back(i);
             }
         }
 
@@ -423,14 +574,6 @@ void ProjectAndLift<IntegerPL,IntegerRet>::check_and_prepare_sparse() {
         vector<key_t> LocalKey = bitset_to_key(AllPatches[coord]);
         Matrix<IntegerPL> LocalSuppsRaw; // could be avoided, only for convenience
         LocalSuppsRaw = AllSupps[EmbDim].submatrix(relevant_supps_now);
-        /* vector<IntegerPL> test_v(EmbDim);
-        test_v[0] = -1;
-        for(size_t kkn = 0; kkn < LocalSuppsRaw.nr_of_rows(); ++kkn)
-            if(test_v == LocalSuppsRaw[kkn])
-                assert(false);*/
-        // LocalSuppsRaw.debug_print('+');
-        // convert(LocalSuppsRaw, AllSupps[EmbDim].submatrix(relevant_supps_now));
-        // Matrix<IntegerPL> Localsupps = LocalSuppsRaw.transpose().submatrix(LocalKey).transpose(); // select columns
 
         // in For the "local" project-and-lift we must put the intersection coordinates first
         // then the new coordinates
@@ -469,8 +612,8 @@ void ProjectAndLift<IntegerPL,IntegerRet>::check_and_prepare_sparse() {
         }
         // Congs done
 
-
         // Now we can set up the local project-and-lift
+        // LocalSuppsReordered.debug_print();
         vector<dynamic_bitset> DummyInd;
         LocalSuppsReordered.remove_duplicate_and_zero_rows();
         ProjectAndLift<IntegerPL, IntegerRet> PL(LocalSuppsReordered, DummyInd, 0); // 0 is dummy
@@ -493,6 +636,7 @@ void ProjectAndLift<IntegerPL,IntegerRet>::check_and_prepare_sparse() {
         dynamic_bitset new_covered = covered | AllPatches[coord];
 
         // first we check whether the simplicity test can be done at this point
+        // simplicity refers to fusion rings
         if(check_simplicity_cand){
             if(critical_coord_simplicity == -1){
                 if(fusion.coords_to_check_ind[0].is_subset_of(new_covered) ){
@@ -503,7 +647,7 @@ void ProjectAndLift<IntegerPL,IntegerRet>::check_and_prepare_sparse() {
         if(check_simplicity_all){
             for(size_t i = 0; i < fusion.coords_to_check_ind.size(); ++i){
                 if(fusion.coords_to_check_ind[i].is_subset_of(new_covered) && !fusion.coords_to_check_ind[i].is_subset_of(covered))
-                    fusion.all_critical_coords_keys[coord].push_back(fusion.coords_to_check_key[i]);
+                    fusion.all_critical_coords_keys[coord].emplace_back(fusion.coords_to_check_key[i]);
             }
         }
 
@@ -517,13 +661,17 @@ void ProjectAndLift<IntegerPL,IntegerRet>::check_and_prepare_sparse() {
                 continue;
             if(CongIndicator[i].is_subset_of(AllPatches[coord]))
                 continue;
-            AllCongsRestricted[coord].push_back(OurPolynomialCong<IntegerRet>(Congs[i]));
+            // cout << "CCCCC " << coord << " --- "<< Congs[i];
+            AllCongsRestricted[coord].emplace_back(OurPolynomialCong<IntegerRet>(Congs[i]));
         }
 
          // now the extra constraints, in perticular the polynomial ones
          // First the linear inequalities
          // will be added to thepolynomial ones TODO simplify
          Matrix<IntegerRet> ExtraInequalities(0, EmbDim);
+         dynamic_bitset new_covered_0 = new_covered;
+         new_covered_0[0] = 0;
+
          for(size_t i = 0; i <nr_all_supps ; ++i){
             if(used_supps[i])
                 continue;
@@ -531,7 +679,7 @@ void ProjectAndLift<IntegerPL,IntegerRet>::check_and_prepare_sparse() {
                 continue;
             if(Indicator[i].is_subset_of(AllPatches[coord]))
                 continue;
-            if((Indicator[i] & new_covered).count() == 0)
+            if((Indicator[i] & new_covered_0).count() == 0)
                 continue;
              if(!using_renf<IntegerPL>()){
                 bool can_be_restricted = true;
@@ -551,6 +699,12 @@ void ProjectAndLift<IntegerPL,IntegerRet>::check_and_prepare_sparse() {
              }
         }
 
+        for(size_t i = 0; i < ExtraInequalities.nr_of_rows(); ++i){
+            v_make_prime(ExtraInequalities[i]);
+
+        }
+        ExtraInequalities.remove_duplicate_and_zero_rows();
+
         // Collect relevant polynomial constraints
         // The keys are used for terminal output
         vector<key_t> PolyEqusKey, PolyInequsKey, RestrictablePolyInequsKey;
@@ -560,6 +714,7 @@ void ProjectAndLift<IntegerPL,IntegerRet>::check_and_prepare_sparse() {
          * congruiences.
          * Not yet implemented further since it is unclear whether it makes sense.
          *  TODO don't delete
+         *
 
         size_t linear_in_new_covered = 0;
         for(size_t i = 0; i < PolyEquations.size(); ++i){
@@ -578,24 +733,28 @@ void ProjectAndLift<IntegerPL,IntegerRet>::check_and_prepare_sparse() {
 
         // first the equations
         // bool first_rest = true;
+
+        // CoCoA::GlobalManager CoCoAFoundations;
+        // CoCoA::SparsePolyRing RQQ = CoCoA::NewPolyRing_DMPI(CoCoA::RingQQ(), EmbDim + 1, CoCoA::lex);
         for(size_t i = 0; i < PolyEquations.size(); ++i){
             if(!PolyEquations[i].support.is_subset_of(new_covered)) // not yet usable
                 continue;
             if(PolyEquations[i].support.is_subset_of(covered)) // already used
                 continue;
-            OurPolynomial<IntegerRet> Restrict = PolyEquations[i].restrict_to(covered);
+            // OurPolynomial<IntegerRet> Restrict = PolyEquations[i].restrict_to(covered);
             /* if(first_rest){
                 cout << "Rest " << i << " --- " <<  Restrict.size() << " of " << PolyEquations[i].size() << endl;
                 first_rest = false;
             }*/
-            AllPolyEqus[coord].push_back(PolyEquations[i].split(covered));
+            // cout << PolyEquations[i].ToCoCoA(RQQ) << ";" << endl;
+            AllPolyEqus[coord].emplace_back(PolyEquations[i].split(covered));
             AllPolyEqus[coord].back().first.vectorize_deg_2();
             AllPolyEqus[coord].back().second.vectorize_deg_2();
-            PolyEqusKey.push_back(i);
+            PolyEqusKey.emplace_back(i);
         }
-        for(auto& T: AllPolyEqusThread[coord]){ // vcopy for each thread
+        /* for(auto& T: AllPolyEqusThread[coord]){ // vcopy for each thread
             T = AllPolyEqus[coord];
-        }
+        }*/
 
         // now the full inequalities
         for(size_t i = 0; i < PolyInequalities.size(); ++i){
@@ -604,8 +763,8 @@ void ProjectAndLift<IntegerPL,IntegerRet>::check_and_prepare_sparse() {
                 continue;
             if(!(PolyInequalities[i]).support.is_subset_of(new_covered))
                 continue;
-            AllPolyInequs[coord].push_back(PolyInequalities[i]);
-            PolyInequsKey.push_back(i);
+            AllPolyInequs[coord].emplace_back(PolyInequalities[i]);
+            PolyInequsKey.emplace_back(i);
         }
 
         // now the inequalities which can be restricted
@@ -615,23 +774,29 @@ void ProjectAndLift<IntegerPL,IntegerRet>::check_and_prepare_sparse() {
                 continue;
             if(!(RestrictablePolyInequs[i]).is_restrictable_inequ(new_covered))
                 continue;
-            AllPolyInequs[coord].push_back(RestrictablePolyInequs[i]);
-            RestrictablePolyInequsKey.push_back(i);
+            AllPolyInequs[coord].emplace_back(RestrictablePolyInequs[i]);
+            RestrictablePolyInequsKey.emplace_back(i);
         }
 
-        /* Matrix<IntegerRet> ExtraEquations = reconstruct_equations(ExtraInequalities);
-
-        ExtraEquations.debug_print('E');*/
+        // cout << "XXXXXXXXXXXXXX " << ExtraInequalities.nr_of_rows() << endl;
+        // ExtraInequalities.debug_print();
 
         for(size_t i = 0; i < ExtraInequalities.nr_of_rows(); ++i){
-            AllPolyInequs[coord].push_back(OurPolynomial<IntegerRet>(ExtraInequalities[i]));
-        }
-
-        for(auto& T: AllPolyInequsThread[coord]){ // vcopy for each thread
-            T = AllPolyInequs[coord];
+            AllPolyInequs[coord].emplace_back(OurPolynomial<IntegerRet>(ExtraInequalities[i]));
         }
 
         AllAutoms[coord] =identity_key(fusion.Automorphisms.size()); // initialized with all automorphisms in the given order
+
+        if(has_AMV_constraints){
+            for(size_t i = 0; i < AMV_constraints.size(); ++i){
+                if(AMV_Supps[i].is_subset_of(covered) )
+                    continue;
+                if(!AMV_Supps[i].is_subset_of(new_covered))
+                    continue;
+                // auto Blabla = AMV_constraints[i];
+                All_AMV_constraint_keys[coord].push_back(i);
+            }
+        }
 
         if(talkative){
                 verboseOutput() << "index coord " << coord << " nr covered coordinates " << new_covered.count() << endl;
@@ -639,12 +804,13 @@ void ProjectAndLift<IntegerPL,IntegerRet>::check_and_prepare_sparse() {
                 verboseOutput() << "simplicity check at this coordinate" << endl;
             if(verbose && PolyEqusKey.size() > 0)
                 verboseOutput() << "nr poly equations " << PolyEqusKey.size() << endl;
-            if(verbose && PolyInequsKey.size() > 0)
-                verboseOutput() << " nr poly inequalities " << PolyInequsKey.size() << endl;
-            if(verbose && RestrictablePolyInequsKey.size() > 0)
-                verboseOutput() <<  "nr restrictable poly inequalities " << RestrictablePolyInequsKey.size() << endl;
+            if(verbose && AllPolyInequs[coord].size() > 0)
+                verboseOutput() << "nr poly inequalities " << AllPolyInequs[coord].size() << endl;
             if(verbose && AllCongsRestricted[coord].size() > 0){
                 verboseOutput() <<  "nr congruences " << AllCongsRestricted[coord].size() << endl;
+            }
+            if(has_AMV_constraints){
+                verboseOutput() << "nr AMV constraints " << All_AMV_constraint_keys[coord].size() << endl;
             }
             if(verbose)
                 verboseOutput() << "---------------------------------------------------------------" << endl;
@@ -659,7 +825,7 @@ void ProjectAndLift<IntegerPL,IntegerRet>::check_and_prepare_sparse() {
             for(key_t i = 0; i< new_covered.size(); ++i){
                 if(!new_covered[i] || covered[i])
                     continue;
-                AllCoveredKey[coord].push_back(i);
+                AllCoveredKey[coord].emplace_back(i);
             }
         }
         old_coord_key = AllCoveredKey[coord];
@@ -671,8 +837,11 @@ void ProjectAndLift<IntegerPL,IntegerRet>::check_and_prepare_sparse() {
         AllCovered[coord] = new_covered;
         covered = new_covered;
 
-        if(fusion.total_FPdim == 0 || no_heuristic_minimization) // no discarding of equations if not fusion
+        if(fusion.total_FPdim == 0 || no_heuristic_minimization || has_AMV_constraints){ // no discarding of equations if not fusion
             poly_equs_minimized[coord] = true;
+            poly_inequs_minimized[coord] = true;
+            automs_minimized[coord] = true;
+        }
 
     } // coord
 
@@ -723,16 +892,19 @@ vector<pair<size_t, vector<key_t> > > ProjectAndLift<IntegerPL,IntegerRet>::
                 }
             }
             already_covered = (already_covered |AllPatches[max_covering]) & poly_supp;
-            patches_used.push_back(max_covering);
+            patches_used.emplace_back(max_covering);
             nr_patches_needed++;
             if(already_covered == poly_supp){
                 sort(patches_used.begin(), patches_used.end());
-                covering_equations.push_back(make_pair(patches_used.size(),
+                covering_equations.emplace_back(make_pair(patches_used.size(),
                                                        patches_used));
                 break;
             }
         }
     }
+
+    // for(auto& e: covering_equations)
+        // cout << e.second;
 
     return covering_equations;
 }
@@ -832,7 +1004,7 @@ void ProjectAndLift<IntegerPL,IntegerRet>::find_order_congruences() {
                 }
             }
         }
-        InsertionOrderPatches.push_back(max_at);
+        InsertionOrderPatches.emplace_back(max_at);
         used_patches[max_at] = true;
         covered_coords |= AllPatches[max_at];
         for(size_t j = 0; j < Congs.nr_of_rows(); ++j){  // register used congs
@@ -872,7 +1044,7 @@ void ProjectAndLift<IntegerPL,IntegerRet>::find_order_linear() {
                 min_weight = test_weight;
             }
         }
-        InsertionOrderPatches.push_back(min_at);
+        InsertionOrderPatches.emplace_back(min_at);
         used_patches[min_at] = true;
         covered_coords |= AllPatches[min_at];
     }
@@ -886,13 +1058,15 @@ void ProjectAndLift<IntegerPL,IntegerRet>::finalize_order(const dynamic_bitset& 
     // There could be patches not used.
     for(size_t j = 0; j < EmbDim; ++j){
         if(!used_patches[j] && AllPatches[j].size() > 0)
-            InsertionOrderPatches.push_back(j);
+            InsertionOrderPatches.emplace_back(j);
     }
 
     if(verbose){
         verboseOutput() << "Insertion order linear patches " << endl;
         verboseOutput() << InsertionOrderPatches << endl;
     }
+
+    latt_poimts_reaching_level.resize(InsertionOrderPatches.size() + 1);
 
     for(size_t k = 0; k < InsertionOrderPatches.size(); ++k)
         LevelPatches[InsertionOrderPatches[k]] = k;
@@ -921,12 +1095,14 @@ bool ProjectAndLift<IntegerPL,IntegerRet>::order_patches_user_defined() {
         for(size_t i = 0; i < nr_patch; ++i){
             size_t j;
             in_order >> j;
-            if(j >= EmbDim || AllPatches[j].empty() )
+            cout << j << endl;
+            if(j >= EmbDim || AllPatches[j].empty() ){
                 throw BadInputException("File defining insertion order corrupt");
+            }
             if(used_patches[j])
                 throw BadInputException("<project>.order.patches contains " + to_string(j) + " more than once");
             used_patches[j] = true;
-            InsertionOrderPatches.push_back(j);
+            InsertionOrderPatches.emplace_back(j);
         }
         in_order.close();
         finalize_order(used_patches);
@@ -966,7 +1142,8 @@ void ProjectAndLift<IntegerPL,IntegerRet>::compute_covers() {
             if(!AllPatches[i][j])
                 continue;
             double num = convertTo<nmz_float>(DefiningSupps[i][0]);
-            double den = convertTo<nmz_float>(-DefiningSupps[i][j]);
+            double den = convertTo<nmz_float>(DefiningSupps[i][j]);
+            den = -den;
             WeightOfCoord[i][j] = num/den;
         }
     }
@@ -975,6 +1152,8 @@ void ProjectAndLift<IntegerPL,IntegerRet>::compute_covers() {
     double min_weight = 0, max_weight= 0;
     bool first = true;
     for(size_t i = 1; i< EmbDim; ++i){
+
+        // cout << " iiii " << i << endl;
         if(AllPatches[i].size() == 0)
             continue;
         for(size_t j = 1; j < EmbDim; ++j){
@@ -993,6 +1172,11 @@ void ProjectAndLift<IntegerPL,IntegerRet>::compute_covers() {
             if(TotalWeights[i] > max_weight)
                 max_weight = TotalWeights[i];
         }
+
+        /* if(i == 303 || i == 1 || i == 79 || i == 13 || i == 245){
+            cout << "WWWWWWWWWWW " << i << " --- " <<  TotalWeights[i] << endl;
+            cout << DefiningSupps[i] << "==================================" << endl;
+        }*/
     }
 
     if(max_weight / min_weight > 4 && !no_weights && !use_coord_weights){
@@ -1034,7 +1218,7 @@ void ProjectAndLift<IntegerPL,IntegerRet>::compute_covers() {
 
     vector<dynamic_bitset> our_supports;
     for(size_t i = 0; i < PolyEquations.size();++i)
-            our_supports.push_back(PolyEquations[i].support);
+            our_supports.emplace_back(PolyEquations[i].support);
 
     vector<pair<size_t, vector<key_t> > > covering_equations =
             cover_supports(our_supports);
@@ -1098,7 +1282,7 @@ void ProjectAndLift<IntegerPL,IntegerRet>::compute_covers() {
             }
         }
         used_covering_equations[min_at] = true;
-        InsertionOrderEquations.push_back(min_at);
+        InsertionOrderEquations.emplace_back(min_at);
         for(auto& c:covering_equations[min_at].second){
             covered_coords |= AllPatches[c];
         }
@@ -1108,7 +1292,7 @@ void ProjectAndLift<IntegerPL,IntegerRet>::compute_covers() {
     for(auto& i: InsertionOrderEquations){
         for(auto& c: covering_equations[i].second){
             if(!inserted_patches[c])
-                InsertionOrderPatches.push_back(c);
+                InsertionOrderPatches.emplace_back(c);
             inserted_patches[c] = true;
         }
     }
@@ -1128,7 +1312,7 @@ void ProjectAndLift<IntegerPL,IntegerRet>::compute_local_solutions_for_saving() 
 
         size_t coord = InsertionOrderPatches[this_patch];
         vector<IntegerRet> start(1, GD);
-        start_list.push_back(start);
+        start_list.emplace_back(start);
         AllLocalPL[coord].lift_points_to_this_dim(start_list);
 
         if(use_short_int){
@@ -1155,15 +1339,35 @@ void ProjectAndLift<IntegerPL,IntegerRet>::compute_latt_points_by_patching() {
         throw NoComputationException("No output with SavedLocalSolutions");
     }
 
-    vector<IntegerRet> start(EmbDim);
-    start[0] = GD;
     list<vector<IntegerRet> > start_list;
-    start_list.push_back(start);
-    extend_points_to_next_coord(start_list, 0);
+    if(is_split_patching && fusion.Spins.nr_of_rows() == 0 && read_latt_points(start_list, EmbDim)){
+        extend_points_to_next_coord(start_list, our_split.this_split_levels[0]);
+    }
+    else{
+        vector<IntegerRet> start(EmbDim);
+        start[0] = GD;
+        start_list.emplace_back(start);
+        if(has_AMV_constraints){
+            dynamic_bitset start_active_spins(Spins.nr_of_rows());
+            start_active_spins.flip();
+            set_active_spins(start,start_active_spins);
+        }
+        extend_points_to_next_coord(start_list, 0);
+    }
+
     NrLP[EmbDim] = TotalNrLP;
     if(verbose){
         verboseOutput() << endl << "=======================================" << endl;
         verboseOutput() << "Final number of lattice points "  << NrLP[EmbDim] << endl;
+    }
+    if(talkative){
+        verboseOutput() << "Lattice points reaching levels ";
+        for(auto& c: latt_poimts_reaching_level){
+            if(c == 0)
+                break;
+            verboseOutput()  << c << " ";
+        }
+        verboseOutput() << endl;
     }
 
     if(!only_single_point && !distributed_computation){
@@ -1242,7 +1446,7 @@ void select_and_split(list<vector<Integer> >& LatticePoints, const key_t& this_p
         size_t k = 0;
         for(auto& v: LatticePoints){
             if(k >= done_indices)
-                PreSelection.push_back(v);
+                PreSelection.emplace_back(v);
             k++;
         }
         size_t given_lattice_points = LatticePoints.size();
@@ -1278,7 +1482,7 @@ void select_and_split(list<vector<Integer> >& LatticePoints, const key_t& this_p
     size_t i = 0;
     for(auto& p: LatticePoints){
         if(i >= start && i < last)
-            Selection.push_back(p);
+            Selection.emplace_back(p);
        i++;
     }
 
@@ -1286,6 +1490,8 @@ void select_and_split(list<vector<Integer> >& LatticePoints, const key_t& this_p
         verboseOutput() << Selection.size() << " lattice points after splitting" << endl;
 
     swap(LatticePoints, Selection);
+
+    // Matrix<Integer>(LatticePoints).debug_print();
 }
 
 //--------------------------------------------------------------------------
@@ -1386,7 +1592,7 @@ void ProjectAndLift<IntegerPL,IntegerRet>::store_new_vector(const vector<Integer
         Deg1Thread[tn].push_front(new_vect);
 }
 
-//--------------------------------------------------------------------------
+// //-------------------------------------------------------------------------
 
 template <typename IntegerPL, typename IntegerRet>
 void ProjectAndLift<IntegerPL,IntegerRet>::compute_local_solutions(const key_t this_patch,
@@ -1501,25 +1707,56 @@ void ProjectAndLift<IntegerPL,IntegerRet>::compute_local_solutions(const key_t t
         if(LocalSolutions_by_intersection_and_cong.find(overlap) != LocalSolutions_by_intersection_and_cong.end()){
             if(LocalSolutions_by_intersection_and_cong[overlap].find(partial_cong_values)
                         != LocalSolutions_by_intersection_and_cong[overlap].end()) {
-                LocalSolutions_by_intersection_and_cong[overlap][partial_cong_values].push_back(i);
+                LocalSolutions_by_intersection_and_cong[overlap][partial_cong_values].emplace_back(i);
             }
             else{
                 LocalSolutions_by_intersection_and_cong[overlap][partial_cong_values] ={};
-                LocalSolutions_by_intersection_and_cong[overlap][partial_cong_values].push_back(i);
+                LocalSolutions_by_intersection_and_cong[overlap][partial_cong_values].emplace_back(i);
             }
         }
         else{
             LocalSolutions_by_intersection_and_cong[overlap] = {};
             LocalSolutions_by_intersection_and_cong[overlap][partial_cong_values] ={};
-            LocalSolutions_by_intersection_and_cong[overlap][partial_cong_values].push_back(i);
+            LocalSolutions_by_intersection_and_cong[overlap][partial_cong_values].emplace_back(i);
         }
     }  // for i
+
+    // if(talkative){
+    //    verboseOutput() << "Local solutions sorted" << endl;
+    //
+
 }
 
 //---------------------------------------------------------------------------
 
 template <typename IntegerPL, typename IntegerRet>
+dynamic_bitset ProjectAndLift<IntegerPL,IntegerRet>::get_active_spins(const vector<IntegerRet>& LattPoint) {
+
+    ostringstream VecStream;
+    VecStream << LattPoint;
+    auto HashValue = sha256hexvec(VecStream.str());
+    return ActiveSpins[HashValue];
+}
+
+//---------------------------------------------------------------------------
+
+
+template <typename IntegerPL, typename IntegerRet>
+void ProjectAndLift<IntegerPL,IntegerRet>::set_active_spins(const vector<IntegerRet>& LattPoint, const dynamic_bitset active_spins) {
+
+    ostringstream VecStream;
+    VecStream << LattPoint;
+    auto HashValue = sha256hexvec(VecStream.str());
+    ActiveSpins[HashValue] = active_spins;
+}
+
+
+//---------------------------------------------------------------------------
+
+template <typename IntegerPL, typename IntegerRet>
 void ProjectAndLift<IntegerPL,IntegerRet>::extend_points_to_next_coord(list<vector<IntegerRet> >& LatticePoints, const key_t this_patch) {
+
+    latt_poimts_reaching_level[this_patch] += LatticePoints.size();
 
     if(is_split_patching && only_single_point){
         double time_spent = MeasureTime(stop_ckeck_begin);
@@ -1547,13 +1784,48 @@ void ProjectAndLift<IntegerPL,IntegerRet>::extend_points_to_next_coord(list<vect
     auto& intersection_key = AllIntersections_key[coord];
     auto& new_coords_key = AllNew_coords_key[coord];
 
-    auto&& PolyEqusThread = AllPolyEqusThread[coord];
-    auto& PolyInequsThread = AllPolyInequsThread[coord];
+    // auto&& PolyEqusThread = AllPolyEqusThread[coord];
+    auto&& PolyEqus = AllPolyEqus[coord];
+    // auto& PolyInequsThread = AllPolyInequsThread[coord];
+    auto& PolyInequs = AllPolyInequs[coord];
     auto& Automs = AllAutoms[coord];
 
     auto&& CoveredKey = AllCoveredKey[coord];
     auto&& CoveredKeyInverse = AllCoveredKeyInverse[coord];
     auto&  Automorphisms = fusion.Automorphisms;
+
+    auto& poly_equs_stat_total = TotalEqusStat[coord];
+    vector<vector<size_t> > poly_equs_stat;
+    if(!poly_equs_minimized[coord]){
+        poly_equs_stat.resize(omp_get_max_threads());  // counts the number of "successful". i.e. != 0,
+        for(auto& p:poly_equs_stat)                    // evaluations of a mpolynomial erquation
+            // p.resize(PolyEqusThread[0].size());
+            p.resize(PolyEqus.size());
+        if(poly_equs_stat_total.size() == 0)
+            poly_equs_stat_total.resize(poly_equs_stat[0].size());
+    }
+
+
+    auto& poly_inequs_stat_total = TotalInequsStat[coord];
+    vector<vector<size_t> > poly_inequs_stat;
+    if(!poly_inequs_minimized[coord]){
+        poly_inequs_stat.resize(omp_get_max_threads());  // counts the number of "successful". i.e. < 0,
+        for(auto& p:poly_inequs_stat)                    // evaluations of a restricted mpolynomial inequalities
+            // p.resize(PolyInequsThread[0].size());
+            p.resize(PolyInequs.size());
+        if(poly_inequs_stat_total.size() == 0)
+            poly_inequs_stat_total.resize(poly_inequs_stat[0].size());
+    }
+
+    auto& automs_stat_total = TotalAutomsStat[coord];
+    vector<vector<size_t> > automs_stat;
+    if(!automs_minimized[coord]){
+        automs_stat.resize(omp_get_max_threads());  // counts the number of "successful". i.e. < 0,
+        for(auto& p:automs_stat)                    // evaluations of a restricted mpolynomial inequalities
+            p.resize(Automs.size());
+        if(automs_stat_total.size() == 0)
+            automs_stat_total.resize(automs_stat[0].size());
+    }
 
     // auto& LocalPL = AllLocalPL[coord];
     auto&& LocalSolutions_by_intersection_and_cong =
@@ -1564,6 +1836,14 @@ void ProjectAndLift<IntegerPL,IntegerRet>::extend_points_to_next_coord(list<vect
     dynamic_bitset covered = AllCovered[coord];
 
     auto& CongsRestricted = AllCongsRestricted[coord];
+
+    Matrix<IntegerRet> StoredLattPoints; // given lattice ppoints to be used for distributed comp
+    if(distributed_computation){
+        StoredLattPoints.resize(0, CoveredKey.size());
+        for(auto& p: LatticePoints){
+                StoredLattPoints.append(v_select_coordinates(p, CoveredKey));
+        }
+    }
 
     /*
      * size_t max_nr_per_thread = 4000 / omp_get_max_threads(); //max_nr_new_latt_points_total/ omp_get_max_threads();
@@ -1602,6 +1882,13 @@ void ProjectAndLift<IntegerPL,IntegerRet>::extend_points_to_next_coord(list<vect
 
     if(min_fall_back == 0)
         sort_lattice_points_by_overlap(LatticePoints, intersection_key);
+
+    if(min_fall_back != old_min_fall_back){
+        if(verbose && !talkative){
+            verboseOutput() << "min fall back " << min_fall_back << endl;
+        }
+        old_min_fall_back = min_fall_back;
+    }
 
     INTERRUPT_COMPUTATION_BY_EXCEPTION
 
@@ -1660,7 +1947,29 @@ void ProjectAndLift<IntegerPL,IntegerRet>::extend_points_to_next_coord(list<vect
         automs_minimized[coord] = true;
     }
 
+    if(this_patch == 0){ // we will never return to patch 0
+        automs_minimized[coord] = true;
+        apply_automorphisms = true;
+    }
+
+    size_t nr_extensions = 0;  //statistics for this run of the while loop
+    size_t nr_caught_by_restricted = 0;  //restricted inequalities
+    size_t nr_caught_by_simplicity = 0;  // caught by simplicity check
+    size_t nr_caught_by_equations = 0;  //statistics for this run of the while loop
+    size_t nr_caught_by_automs = 0;  //statistics for this run of the while loop
+    size_t nr_caught_by_AMV = 0;  //statistics for this run of the while loop
+    size_t nr_points_done_in_this_round = 0;
+
+    size_t nr_intersect = intersection_key.size();
+    dynamic_bitset full_support(EmbDim);
+    full_support.flip();
+
+    size_t nr_latt_points_processed = 0;
+
     while (true) {
+
+
+    size_t nr_new_latt_points = 0;  // counts number of new lattice points produced in the loop
 
         /* if(talkative){
             if(nr_rounds > 0 && verbose){
@@ -1678,12 +1987,16 @@ void ProjectAndLift<IntegerPL,IntegerRet>::extend_points_to_next_coord(list<vect
         struct timeval step_time_begin;
         StartTime(step_time_begin);
 
-        if(talkative){
-            verboseOutput() << "----" << endl;
-            verboseOutput() <<  LevelPatches[coord] << " / " << coord << " left " << nr_to_match - nr_points_matched;
-                if(min_fall_back > 0)
-                    verboseOutput() << " min " << min_fall_back << " max " << max_fall_back;
-            verboseOutput()    << endl;
+        if(verbose){
+            if(talkative){
+                verboseOutput() << "----" << endl;
+                verboseOutput() <<  LevelPatches[coord] << " / " << coord << " left " << nr_to_match - nr_points_matched;
+                    if(min_fall_back > 0)
+                        verboseOutput() << " min " << min_fall_back << " max " << max_fall_back;
+                verboseOutput()    << endl;
+            }
+            else
+                verboseOutput() << LevelPatches[coord] << " M " << max_fall_back << endl;
         }
 
         bool skip_remaining;
@@ -1692,47 +2005,6 @@ void ProjectAndLift<IntegerPL,IntegerRet>::extend_points_to_next_coord(list<vect
         skip_remaining = false;
         int omp_start_level = omp_get_level();
 
-
-        size_t nr_new_latt_points = 0;  // counts number of new lattice points produced in the loop
-        size_t nr_extensions = 0;  //statistics for this run of the while loop
-        size_t nr_caught_by_restricted = 0;  //restricted inequalities
-        size_t nr_caught_by_simplicity = 0;  // caught by simplicity check
-        size_t nr_caught_by_equations = 0;  //statistics for this run of the while loop
-        size_t nr_caught_by_automs = 0;  //statistics for this run of the while loop
-        size_t nr_points_done_in_this_round = 0;
-
-        vector<vector<size_t> > poly_equs_stat; // TODO make macro
-        vector<size_t> poly_equs_stat_total;
-        if(!poly_equs_minimized[coord]){
-            poly_equs_stat.resize(omp_get_max_threads());  // counts the number of "successful". i.e. != 0,
-            for(auto& p:poly_equs_stat)                    // evaluations of a mpolynomial erquation
-                p.resize(PolyEqusThread[0].size());
-            poly_equs_stat_total.resize(poly_equs_stat[0].size());
-        }
-
-        vector<vector<size_t> > poly_inequs_stat;
-        vector<size_t> poly_inequs_stat_total;
-        if(!poly_inequs_minimized[coord]){
-            poly_inequs_stat.resize(omp_get_max_threads());  // counts the number of "successful". i.e. < 0,
-            for(auto& p:poly_inequs_stat)                    // evaluations of a restricted mpolynomial inequalities
-                p.resize(PolyInequsThread[0].size());
-            poly_inequs_stat_total.resize(poly_inequs_stat[0].size());
-        }
-
-        vector<vector<size_t> > automs_stat;
-        vector<size_t> automs_stat_total;
-        if(!automs_minimized[coord]){
-            automs_stat.resize(omp_get_max_threads());  // counts the number of "successful". i.e. < 0,
-            for(auto& p:automs_stat)                    // evaluations of a restricted mpolynomial inequalities
-                p.resize(Automs.size());
-            automs_stat_total.resize(automs_stat[0].size());
-        }
-
-        size_t nr_intersect = intersection_key.size();
-        dynamic_bitset full_support(EmbDim);
-        full_support.flip();
-
-        size_t nr_latt_points_processed = 0;
 
 #pragma omp parallel
         {
@@ -1757,14 +2029,18 @@ void ProjectAndLift<IntegerPL,IntegerRet>::extend_points_to_next_coord(list<vect
         auto P = LatticePoints.begin();
 
         list<pair<key_t, IntegerRet> > order_poly_equs; // suddessful constraints to the front !!
-        for(key_t k = 0; k < PolyEqusThread[tn].size(); ++k) // the nsecond component will contain values
-            order_poly_equs.push_back(make_pair(k,0));       // of the restrictions of the polynomials
+        for(key_t k = 0; k < PolyEqus.size(); ++k) // the nsecond component will contain values
+            order_poly_equs.emplace_back(make_pair(k,0));       // of the restrictions of the polynomials
         list<key_t> order_poly_inequs;
-        for(key_t k = 0; k < PolyInequsThread[tn].size(); ++k)
-            order_poly_inequs.push_back(k);
+        for(key_t k = 0; k < PolyInequs.size(); ++k)
+            order_poly_inequs.emplace_back(k);
         list<key_t> order_automs;
         for(key_t k = 0; k < Automs.size(); ++k)
-            order_automs.push_back(k);
+            order_automs.emplace_back(k);
+
+        dynamic_bitset this_active_spins;
+
+
 
 #pragma omp for schedule(dynamic)
         for (size_t ppp = 0; ppp < nr_to_match; ++ppp) {
@@ -1777,16 +2053,29 @@ void ProjectAndLift<IntegerPL,IntegerRet>::extend_points_to_next_coord(list<vect
             for (; ppp < ppos; --ppos, --P)
                 ;
 
-            if ((*P)[0] == 0)  // point done
+            // if ((*P)[0] == 0)  // point done
+            if (P->size() == 0)  // point done
                 continue;
 
 #pragma omp atomic
             nr_points_matched++;
 
+            /*
+            if(true){
+                // if(nr_points_matched%10 == 1){
+#pragma omp critical(PROGRESS)
+                    verboseOutput() << "nr points matched " << nr_points_matched << " ine " << nr_caught_by_restricted << " aut " << nr_caught_by_automs << endl;
+                // }
+            }
+            */
+
 #pragma omp atomic
             nr_points_done_in_this_round++;
 
-        NewLattPoint = *P;
+        NewLattPoint = std::move(*P);
+
+        if(has_AMV_constraints)
+            this_active_spins = get_active_spins(NewLattPoint);
 
         overlap = v_select_coordinates(NewLattPoint, intersection_key);
         for(size_t k = 0; k < CongsRestricted.size(); ++k)
@@ -1794,7 +2083,7 @@ void ProjectAndLift<IntegerPL,IntegerRet>::extend_points_to_next_coord(list<vect
 
         if(LocalSolutions_by_intersection_and_cong[overlap].find(old_cong)
                     == LocalSolutions_by_intersection_and_cong[overlap].end()){
-            (*P)[0] = 0;
+            // (*P)[0] = 0;
             continue;
         }
 
@@ -1806,7 +2095,7 @@ void ProjectAndLift<IntegerPL,IntegerRet>::extend_points_to_next_coord(list<vect
 
             // the - is important because the sum of the two parts should give 0 <==> equation satisfied
             for(auto pp = order_poly_equs.begin(); pp!= order_poly_equs.end(); ++pp){
-                pp-> second = - PolyEqusThread[tn][pp->first].first.evaluate(NewLattPoint);
+                pp-> second = - PolyEqus[pp->first].first.evaluate(NewLattPoint);
             }
 
             // now the extensions of the overlap
@@ -1844,21 +2133,21 @@ void ProjectAndLift<IntegerPL,IntegerRet>::extend_points_to_next_coord(list<vect
                 }
                 if(can_be_inserted){
                     for(auto pp = order_poly_equs.begin(); pp!= order_poly_equs.end(); ++pp){
-                        if(pp->second != PolyEqusThread[tn][pp->first].second.evaluate(NewLattPoint)){
+                        if(pp->second != PolyEqus[pp->first].second.evaluate(NewLattPoint)){
                             can_be_inserted = false;
 #pragma omp atomic
                             nr_caught_by_equations++;
                             if(!poly_equs_minimized[coord])
                                 poly_equs_stat[tn][pp->first]++;
-                           /* else
-                                order_poly_equs.splice(order_poly_equs.begin(), order_poly_equs, pp);*/
+                           else
+                                order_poly_equs.splice(order_poly_equs.begin(), order_poly_equs, pp);
                             break;
                         }
                     }
                 }
                 if(can_be_inserted){
                     for(auto pp = order_poly_inequs.begin(); pp!= order_poly_inequs.end(); ++pp){
-                        if(PolyInequsThread[tn][*pp].evaluate(NewLattPoint) < 0){
+                        if(PolyInequs[*pp].evaluate(NewLattPoint) < 0){
                             can_be_inserted = false;
 #pragma omp atomic
                             nr_caught_by_restricted++;
@@ -1895,21 +2184,39 @@ void ProjectAndLift<IntegerPL,IntegerRet>::extend_points_to_next_coord(list<vect
                         }
                     }
                 }
+                if(has_AMV_constraints && can_be_inserted){
+                    dynamic_bitset new_active_spins;
+                    can_be_inserted = check_AMV_constraints(NewLattPoint, coord,this_active_spins, new_active_spins);
+                    // check_all_spins(NewLattPoint, coord, this_active_spins, new_active_spins); // only for debugging
+                    if(!can_be_inserted)
+#pragma omp atomic
+                        nr_caught_by_AMV++;
+                    else
+#pragma omp critical(ACTIVESPLITS)
+                        set_active_spins(NewLattPoint, new_active_spins);
+                }
+
                 if(can_be_inserted){
-                    // nr_points_in_thread++;
 #pragma omp atomic
                     nr_new_latt_points++;
+
                     if(last_coord)
                         finalize_latt_point(NewLattPoint, tn);
                     else{
                         store_new_vector(NewLattPoint,tn);
-                        // Deg1Thread[tn].push_back(NewLattPoint); // straight version
                     }
+                }
+                if(talkative && nr_extensions % 100000000 == 0){
+#pragma omp critical(PROGRESS)
+                {
+                    verboseOutput() << "ext&cgr " << nr_extensions << " equ " << nr_caught_by_equations <<
+                        " ine " << nr_caught_by_restricted << " aut " << nr_caught_by_automs << endl;
+                }
                 }
 
             } // for i (inner for loop)
 
-            (*P)[0] = 0;  // mark point as done
+            // (*P)[0] = 0;  // mark point as done
 
 #pragma omp atomic
             nr_latt_points_processed++;
@@ -1930,7 +2237,11 @@ void ProjectAndLift<IntegerPL,IntegerRet>::extend_points_to_next_coord(list<vect
         if (!(tmp_exception == 0))
             std::rethrow_exception(tmp_exception);
 
-        list<vector<IntegerRet> > NewLatticePoints;  // lattice points computed in this round
+            // *******************************************
+        // Collect statistical data from threads
+        // *******************************************
+
+       list<vector<IntegerRet> > NewLatticePoints;  // lattice points computed in this round
 
         if(!poly_equs_minimized[coord]){
             for(size_t i = 0; i< poly_equs_stat.size(); ++i){
@@ -1946,17 +2257,15 @@ void ProjectAndLift<IntegerPL,IntegerRet>::extend_points_to_next_coord(list<vect
             }
         }
 
-        assert(NewLatticePoints.empty());
-
-        for (size_t i = 0; i < Deg1Thread.size(); ++i)
-            NewLatticePoints.splice(NewLatticePoints.end(), Deg1Thread[i]);
-
         if(!automs_minimized[coord]){
             for(size_t i = 0; i< automs_stat.size(); ++i){
                     for(size_t j = 0; j < automs_stat[0].size(); ++j)
                         automs_stat_total[j] += automs_stat[i][j];
             }
         }
+
+        for(size_t i = 0; i < Deg1Thread.size(); ++i)
+            NewLatticePoints.splice(NewLatticePoints.end(), Deg1Thread[i]);
 
         if(last_coord)
             collect_results(NewLatticePoints); // clears NewLatticePoints
@@ -1966,62 +2275,66 @@ void ProjectAndLift<IntegerPL,IntegerRet>::extend_points_to_next_coord(list<vect
         // *******************************************
         // Heuristic minimization of equations etc.
         // *******************************************
-        if(!poly_equs_minimized[coord] &&  nr_extensions > nr_extensions_for_elimination_equs){
+
+        if(!poly_equs_minimized[coord] &&  NrDoneLP[coord] > nr_extensions_for_elimination_equs){
             poly_equs_minimized[coord] = true;
-             vector < pair<OurPolynomial<IntegerRet>, OurPolynomial<IntegerRet> > > EffectivePolys;
-            for(size_t i = 0; i < PolyEqusThread[0].size(); ++i){
+            vector < pair<OurPolynomial<IntegerRet>, OurPolynomial<IntegerRet> > > EffectivePolys;
+            for(size_t i = 0; i < PolyEqus.size(); ++i){
                 if(poly_equs_stat_total[i] > 0){
-                    EffectivePolys.push_back(PolyEqusThread[0][i]);
+                    EffectivePolys.emplace_back(PolyEqus[i]);
                 }
             }
 
-            if(talkative && PolyEqusThread[0].size() > 0){
-                verboseOutput() << LevelPatches[coord] << " / " << coord << " active polynomial equations " << EffectivePolys.size() << " of " <<  PolyEqusThread[0].size() << endl;
+            if(talkative && PolyEqus.size() > 0){
+                verboseOutput() << LevelPatches[coord] << " / " << coord << " active polynomial equations " << EffectivePolys.size() << " of " <<  PolyEqus.size() << endl;
             }
 
-            for(size_t thr = 0; thr < PolyEqusThread.size(); ++thr)
-                    PolyEqusThread[thr] = EffectivePolys;
+            /* for(size_t thr = 0; thr < PolyEqusThread.size(); ++thr)
+                    PolyEqusThread[thr] = EffectivePolys;*/
+            swap(PolyEqus,EffectivePolys);
         }
 
-        if(!automs_minimized[coord] &&  nr_extensions > nr_extensions_for_elimination_automs &&!last_coord){
+        if(!automs_minimized[coord] &&  NrDoneLP[coord] > nr_extensions_for_elimination_automs &&!last_coord){
             automs_minimized[coord] = true;
             vector<key_t> EffectiveAutoms;
             for(size_t i = 0; i < Automs.size(); ++i){
                 if(automs_stat_total[i] > 0)
-                    EffectiveAutoms.push_back(Automs[i]);
+                    EffectiveAutoms.emplace_back(Automs[i]);
             }
 
             if(talkative && Automs.size() > 0){
                 verboseOutput() << LevelPatches[coord] << " / " << coord << " active automorphisms "
                   << EffectiveAutoms.size() << " of " << Automorphisms.size() << endl;
             }
-             Automs = EffectiveAutoms;
+            swap(Automs, EffectiveAutoms);
         }
 
         //Discard ineffective restrictable plolynjomial inequalities
-        if(!poly_inequs_minimized[coord] &&  nr_extensions > nr_extensions_for_elimination_inequs){
+        if(!poly_inequs_minimized[coord] &&  NrDoneLP[coord] > nr_extensions_for_elimination_inequs &&!last_coord){
             poly_inequs_minimized[coord] = true;
             OurPolynomialSystem<IntegerRet> EffectivePolyInequs;
-            for(size_t i = 0; i < PolyInequsThread[0].size(); ++i){
+            for(size_t i = 0; i < PolyInequs.size(); ++i){
                 if(poly_inequs_stat_total[i] > 0)
-                    EffectivePolyInequs.push_back(PolyInequsThread[0][i]);
+                    EffectivePolyInequs.emplace_back(PolyInequs[i]);
             }
 
-            if(talkative && PolyInequsThread[0].size() > 0){
+            if(talkative && PolyInequs.size() > 0){
                 verboseOutput() << LevelPatches[coord] << " / " << coord << " active restricted polynomial inequalities "
-                  << EffectivePolyInequs.size() << " of " <<  PolyInequsThread[0].size() << endl;
+                  << EffectivePolyInequs.size() << " of " <<  PolyInequs.size() << endl;
             }
 
-             for(size_t thr = 0; thr < PolyEqusThread.size(); ++thr)
-                PolyInequsThread[thr] = EffectivePolyInequs;
+             /* for(size_t thr = 0; thr < PolyEqusThread.size(); ++thr)
+                PolyInequsThread[thr] = EffectivePolyInequs;*/
+             swap(PolyInequs , EffectivePolyInequs);
         }
 
        NrRemainingLP[this_patch] = nr_to_match - nr_points_matched;
 
        if(distributed_computation && NrRemainingLP[this_patch] > 0){
+           write_latt_points(StoredLattPoints, CoveredKey);
             write_control_file(this_patch, LatticePoints.size());
             throw NoComputationException("No output with DistribitedComp for patching");
-       }
+            }
 
        if(min_fall_back == 0 && NrRemainingLP[this_patch] == 0){ // no return to this level
             LocalSolutions_by_intersection_and_cong.clear();  // save memory
@@ -2042,15 +2355,17 @@ void ProjectAndLift<IntegerPL,IntegerRet>::extend_points_to_next_coord(list<vect
 
         if(talkative){
             verboseOutput() << "done " << nr_points_done_in_this_round;
-            verboseOutput() << " ext " << nr_extensions;
-            if(PolyEqusThread[0].size() > 0)
+            verboseOutput() << " ext&cgr " << nr_extensions;
+            if(PolyEqus.size() > 0)
                 verboseOutput() << " equ " << nr_caught_by_equations;
-            if(PolyInequsThread[0].size() > 0)
+            if(PolyInequs.size() > 0)
                 verboseOutput() << " ine " << nr_caught_by_restricted;
             if(nr_caught_by_simplicity > 0)
                 verboseOutput() << " smp " << nr_caught_by_simplicity;
             if(nr_caught_by_automs > 0)
                 verboseOutput() << " aut " << nr_caught_by_automs;
+            if(nr_caught_by_AMV > 0)
+                verboseOutput() << " AMV " << nr_caught_by_AMV;
             if(nr_points_done_in_this_round > 0)
                 verboseOutput() << " exp rnd " << expected_number_of_rounds;
             ExpectedNrRounds[this_patch] = expected_number_of_rounds;
@@ -2087,14 +2402,14 @@ void ProjectAndLift<IntegerPL,IntegerRet>::extend_points_to_next_coord(list<vect
         double time_to_ascent = 0;
 
         if(!last_coord && NewLatticePoints.size() > 0){ // we must go up
-            if(verbose && !talkative){
+            /*if(verbose && !talkative){
                 verboseOutput() << "+" << flush;
                 verb_length++;
                 if(verb_length == 50){
                     verboseOutput() << endl;
                     verb_length = 0;
                 }
-            }
+            }*/
 
             if(NrNodes[this_patch + 1] == 1 || this_patch == min_return_patch)
                 NrNodes[this_patch +1] = NrNodes[this_patch] * (expected_number_of_rounds +1);
@@ -2102,19 +2417,20 @@ void ProjectAndLift<IntegerPL,IntegerRet>::extend_points_to_next_coord(list<vect
             for(size_t i = this_patch + 2; i < NrNodes.size(); ++i)
                 NrNodes[i] = 1;
 
-            // ***********************************   ascent to next patch
+            // ***********************************
+            // ascent to next patch
             time_to_ascent = MeasureTime(time_begin);
             extend_points_to_next_coord(NewLatticePoints, this_patch + 1);
             // ****************************************** down from next patch
 
-            if(verbose && !talkative){
+            /*if(verbose && !talkative){
                 verboseOutput() << "-" << flush;
                 verb_length++;
                 if(verb_length == 50){
                     verboseOutput() << endl;
                     verb_length = 0;
                  }
-            }
+            }*/
         }
 
         FreeVect.splice(FreeVect.end(), NewLatticePoints);
@@ -2123,7 +2439,7 @@ void ProjectAndLift<IntegerPL,IntegerRet>::extend_points_to_next_coord(list<vect
         if(single_point_found)
             break;
 
-        double expected_time = 0; // to make gcc happy
+        // double expected_time = 0; // to make gcc happy
         double total_expected_time = 0;
 
         bool time_measured = false;
@@ -2132,7 +2448,7 @@ void ProjectAndLift<IntegerPL,IntegerRet>::extend_points_to_next_coord(list<vect
         if(nr_points_done_in_this_round > 0 && NrRemainingLP[this_patch] > 0 && nr_rounds == 1){
             time_measured = true;
             double time_spent = MeasureTime(time_begin);
-            expected_time = time_spent*expected_number_of_rounds;
+            // expected_time = time_spent*expected_number_of_rounds;
 
             // -------------------------------
 
@@ -2142,14 +2458,10 @@ void ProjectAndLift<IntegerPL,IntegerRet>::extend_points_to_next_coord(list<vect
         }
 
         if(time_measured){
-            if(((talkative || nr_time_printed <= 10) ||  this_patch == min_return_patch)
-                            && verbose && (nr_rounds ==1 || this_patch == min_return_patch) ){
-                nr_time_printed++;
-                if(verbose){
+            if(verbose && (nr_rounds ==1 || this_patch == min_return_patch)){
+                if(talkative)
                     verboseOutput() << "---------" << endl;
-                    verboseOutput() << "expected future time on level  " << LevelPatches[coord] << "  " << expected_time;
-                    verboseOutput() << " / total " << total_expected_time << endl;
-                }
+                verboseOutput() << "expected time " << total_expected_time << endl;
             }
         }
 
@@ -2170,7 +2482,7 @@ void ProjectAndLift<IntegerPL,IntegerRet>::extend_points_to_next_coord(list<vect
 
             size_t counter = 0;
             for(auto& p: LatticePoints){  // we only register the first "block"; there may be sporadic further done indices
-                if(p[0] != 0){
+                if(p.size() > 0){
                     break;
                 }
                 counter++;
@@ -2210,17 +2522,17 @@ vector<size_t> ProjectAndLift<IntegerPL, IntegerRet>::order_supps(const Matrix<I
     vector<pair<nmz_float, size_t> > NewPos, NewNeg, NewNeutr;  // to record the order of the support haperplanes
     for (size_t i = 0; i < Supps.nr_of_rows(); ++i) {
         if (Supps[i][dim - 1] == 0) {
-            NewNeutr.push_back(make_pair(0.0, i));
+            NewNeutr.emplace_back(make_pair(0.0, i));
             continue;
         }
-        nmz_float num, den;
+        nmz_float num = 0, den = 0;  // to make g++ happy
         convert(num, Supps[i][0]);
         convert(den, Supps[i][dim - 1]);
         nmz_float quot = num / den;
         if (Supps[i][dim - 1] > 0)
-            NewPos.push_back(make_pair(Iabs(quot), i));
+            NewPos.emplace_back(make_pair(Iabs(quot), i));
         else
-            NewNeg.push_back(make_pair(Iabs(quot), i));
+            NewNeg.emplace_back(make_pair(Iabs(quot), i));
     }
     sort(NewPos.begin(), NewPos.end());
     sort(NewNeg.begin(), NewNeg.end());
@@ -2233,17 +2545,142 @@ vector<size_t> ProjectAndLift<IntegerPL, IntegerRet>::order_supps(const Matrix<I
     vector<size_t> Order;
 
     for (size_t i = 0; i < min_length; ++i) {
-        Order.push_back(NewPos[i].second);
-        Order.push_back(NewNeg[i].second);
+        Order.emplace_back(NewPos[i].second);
+        Order.emplace_back(NewNeg[i].second);
     }
     for (size_t i = min_length; i < NewPos.size(); ++i)
-        Order.push_back(NewPos[i].second);
+        Order.emplace_back(NewPos[i].second);
     for (size_t i = min_length; i < NewNeg.size(); ++i)
-        Order.push_back(NewNeg[i].second);
+        Order.emplace_back(NewNeg[i].second);
 
     assert(Order.size() == Supps.nr_of_rows());
 
     return Order;
+}
+
+//---------------------------------------------------------------------------
+// includes computation of data that depend only on the AMV constraint and the lattice point
+template <typename IntegerPL, typename IntegerRet>
+bool ProjectAndLift<IntegerPL,IntegerRet>::check_AMV_constraints(const vector<IntegerRet>& LattPoint,
+                                                                 const size_t coord,
+                                                                 const dynamic_bitset& old_active_spins, dynamic_bitset& new_active_spins) {
+
+    new_active_spins = old_active_spins;
+    bool at_least_one_works;
+
+    for(auto& c: All_AMV_constraint_keys[coord]){
+        IntegerRet LHS_1 = AMV_constraints[c][0].evaluate(LattPoint);
+        vector<IntegerRet> RHS_vec(fusion.fusion_rank);
+        for(size_t i = 0; i < fusion.fusion_rank; ++i){
+            // cout << "iiiiiiii " << i << " ";
+            // cout << AMV_constraints[c][i + 1].ToCoCoA(RQQ) << ";" << endl;
+            RHS_vec[i] = AMV_constraints[c][i + 1].evaluate(LattPoint);
+        }
+        at_least_one_works = check_AMV_constraints_inner(AMV_constraints[c],new_active_spins, LHS_1, RHS_vec);
+        if(!at_least_one_works)
+            break;
+    }
+    return at_least_one_works;
+}
+
+//---------------------------------------------------------------------------
+template <typename IntegerRet>
+bool checkAMVspin(const vector<IntegerRet>& spin, const IntegerRet& LHS_1,   const IntegerRet& LHS_2,
+                  const vector<IntegerRet>& RHS_vec, const IntegerRet& SpinDenom){
+
+    IntegerRet LHS = LHS_1 * LHS_2;
+    IntegerRet RHS = 0;
+    for(size_t i = 0; i < RHS_vec.size(); ++i){
+        // cout << "iiiiiiii " << i << " ";
+        // cout << AMV_constraints[c][i + 1].ToCoCoA(RQQ) << ";" << endl;
+        RHS += RHS_vec[i] * spin[i];
+    }
+    // cout << "LHS " << LHS << " RHS " << RHS;
+    IntegerRet Diff = LHS - RHS;
+    // cout << " Diff " << Diff << endl;
+    if(Diff % SpinDenom != 0){
+        // cout << "FALSE "<< endl;
+        return false;
+    }
+
+    // ncout << "$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$" << endl;
+    // cout << "TRUE " << endl;
+    return true;
+}
+//---------------------------------------------------------------------------
+// includes the computation of data that also depend on the spin
+template <typename IntegerPL, typename IntegerRet>
+bool ProjectAndLift<IntegerPL,IntegerRet>::check_AMV_constraints_inner(const vector<OurPolynomial<IntegerRet> >& AMV_c,
+                                                                       dynamic_bitset& active_spins,
+                                                                       const IntegerRet& LHS_1,
+                                                                       const vector<IntegerRet>& RHS_vec){
+
+    bool at_least_one_works = false;
+
+    for(size_t i = 0; i < Spins.nr_of_rows(); ++i){
+        if(!active_spins[i])
+            continue;
+        IntegerRet LHS_2 = AMV_c.back().evaluate(Spins[i]);
+        active_spins[i] = checkAMVspin(Spins[i], LHS_1, LHS_2, RHS_vec, SpinDenom);
+        if(active_spins[i])
+            at_least_one_works = true;
+    }
+    return at_least_one_works;
+}
+
+//---------------------------------------------------------------------------
+
+// for testing the spins and AMV vonsztisants
+template <typename IntegerPL, typename IntegerRet>
+void ProjectAndLift<IntegerPL,IntegerRet>::check_all_spins(const vector<IntegerRet>& LattPoint,
+                                                                 const size_t coord,
+                                                                 const dynamic_bitset& old_active_spins,
+                                                                 const dynamic_bitset& new_active_spins) {
+    for(size_t i = 0; i < Spins.nr_of_rows(); ++i){
+        if(!old_active_spins[i])
+            continue;
+        bool check = check_spin_inner(LattPoint, Spins[i], coord);
+        if(new_active_spins[i] != check){
+            cout << "iiiiii " << i << endl;
+            assert(false);
+        }
+    }
+}
+
+template <typename IntegerPL, typename IntegerRet>
+bool ProjectAndLift<IntegerPL,IntegerRet>::check_spin_inner(const vector<IntegerRet>& LattPoint,
+                                                                       const vector<IntegerRet>& spin_candidate,
+                                                                       const size_t coord) {
+
+        // CoCoA::GlobalManager CoCoAFoundations;
+        // CoCoA::SparsePolyRing RQQ = CoCoA::NewPolyRing_DMPI(CoCoA::RingQQ(), EmbDim + 1, CoCoA::lex);
+
+        // cout << "KEYS " << All_AMV_constraint_keys[coord];
+
+    for(auto& c: All_AMV_constraint_keys[coord]){
+
+        // cout << "****************************" << endl;
+        IntegerRet LHS_1 = AMV_constraints[c][0].evaluate(LattPoint);
+        IntegerRet LHS_2 = AMV_constraints[c].back().evaluate(spin_candidate);
+        IntegerRet LHS = LHS_1 * LHS_2;
+        IntegerRet RHS = 0;
+        for(size_t i = 0; i < fusion.fusion_rank; ++i){
+            // cout << "iiiiiiii " << i << " ";
+            // cout << AMV_constraints[c][i + 1].ToCoCoA(RQQ) << ";" << endl;
+            IntegerRet Help = AMV_constraints[c][i + 1].evaluate(LattPoint) *spin_candidate[i];
+            RHS += Help;
+        }
+        // cout << "LHS " << LHS << " RHS " << RHS;
+        IntegerRet Diff = LHS - RHS;
+        // cout << " Diff " << Diff << endl;
+        if(Diff % SpinDenom != 0){
+            // cout << "FALSE "<< endl;
+            return false;
+        }
+    }
+    // ncout << "$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$$" << endl;
+    // cout << "TRUE " << endl;
+    return true;
 }
 
 //---------------------------------------------------------------------------
@@ -2282,13 +2719,13 @@ void ProjectAndLift<IntegerPL, IntegerRet>::reorder_coordinates(){
         for(size_t j = 0; j < dim; ++j){
             if(covered[j] || !new_covered[j])
                 continue;
-            NewOrder.push_back(j);
+            NewOrder.emplace_back(j);
         }
         covered = new_covered;
     }
     for(size_t i = 0; i < dim; ++i){
         if(!new_covered[i])
-            NewOrder.push_back(i);
+            NewOrder.emplace_back(i);
     }
     AllSupps[EmbDim].permute_columns(NewOrder);
     PolyEquations.permute_variables(NewOrder);
@@ -2345,6 +2782,8 @@ void ProjectAndLift<IntegerPL, IntegerRet>::compute_projections_primitive(size_t
 
     if (verbose)
         verboseOutput() << "embdim " << dim << " inequalities " << SuppsProj.nr_of_rows() << endl;
+    //if(dim == 3)
+     //   SuppsProj.debug_print();
 
     AllOrders[dim1] = order_supps(SuppsProj);
     swap(AllSupps[dim1], SuppsProj);
@@ -2407,10 +2846,10 @@ void ProjectAndLift<IntegerPL, IntegerRet>::compute_projections(size_t dim,
             else {
                 SuppsProj.append(Supps[i]);  // neutral support hyperplane
                 if (!is_parallelotope)
-                    NewInd.push_back(Ind[i]);
+                    NewInd.emplace_back(Ind[i]);
                 else {
-                    NewPair.push_back(Pair[i]);
-                    NewParaInPair.push_back(ParaInPair[i]);
+                    NewPair.emplace_back(Pair[i]);
+                    NewParaInPair.emplace_back(ParaInPair[i]);
                 }
             }
             continue;
@@ -2420,10 +2859,10 @@ void ProjectAndLift<IntegerPL, IntegerRet>::compute_projections(size_t dim,
         if (Supps[i][dim1] > 0) {
             if (IsEquation[i])
                 PosEquAt = i;
-            Pos.push_back(static_cast<key_t>(i));
+            Pos.emplace_back(static_cast<key_t>(i));
             continue;
         }
-        Neg.push_back(static_cast<key_t>(i));
+        Neg.emplace_back(static_cast<key_t>(i));
         if (IsEquation[i])
             NegEquAt = i;
     }
@@ -2463,7 +2902,7 @@ void ProjectAndLift<IntegerPL, IntegerRet>::compute_projections(size_t dim,
             if (is_zero)  // cannot happen, but included for analogy
                 continue;
             SuppsProj.append(new_supp);
-            NewInd.push_back(Ind[p]);
+            NewInd.emplace_back(Ind[p]);
         }
 
         for (size_t n : Neg) {  // match neg inequalities with a positive equation
@@ -2478,7 +2917,7 @@ void ProjectAndLift<IntegerPL, IntegerRet>::compute_projections(size_t dim,
             if (is_zero)  // cannot happen, but included for analogy
                 continue;
             SuppsProj.append(new_supp);
-            NewInd.push_back(Ind[n]);
+            NewInd.emplace_back(Ind[n]);
         }
     }
 
@@ -2499,7 +2938,7 @@ void ProjectAndLift<IntegerPL, IntegerRet>::compute_projections(size_t dim,
                 vector<key_t> PosKey;
                 for (size_t k = 0; k < Ind[i].size(); ++k)
                     if (Ind[p][k])
-                        PosKey.push_back(static_cast<key_t>(k));
+                        PosKey.emplace_back(static_cast<key_t>(k));
 
                 for (size_t n : Neg) {
                     INTERRUPT_COMPUTATION_BY_EXCEPTION
@@ -2512,7 +2951,7 @@ void ProjectAndLift<IntegerPL, IntegerRet>::compute_projections(size_t dim,
                     for (unsigned int k : PosKey)
                         if (Ind[n][k]) {
                             incidence[k] = true;
-                            CommonKey.push_back(k);
+                            CommonKey.emplace_back(k);
                             nr_match++;
                         }
                     if (rank >= 2 && nr_match < min_nr_vertices)  // cannot make subfacet of augmented cone
@@ -2553,7 +2992,7 @@ void ProjectAndLift<IntegerPL, IntegerRet>::compute_projections(size_t dim,
 #pragma omp critical(NEWSUPP)
                     {
                         SuppsProj.append(new_supp);
-                        NewInd.push_back(incidence);
+                        NewInd.emplace_back(incidence);
                     }
                 }
 
@@ -2662,8 +3101,8 @@ void ProjectAndLift<IntegerPL, IntegerRet>::compute_projections(size_t dim,
 #pragma omp critical(NEWSUPP)
                     {
                         SuppsProj.append(new_supp);
-                        NewPair.push_back(IntersectionPair);
-                        NewParaInPair.push_back(IntersectionParaInPair);
+                        NewPair.emplace_back(IntersectionPair);
+                        NewParaInPair.emplace_back(IntersectionParaInPair);
                     }
                 }
 
@@ -2692,7 +3131,7 @@ void ProjectAndLift<IntegerPL, IntegerRet>::compute_projections(size_t dim,
     AllNrEqus[dim1] = EqusProj.nr_of_rows();
     // We must add indicator vectors for the equations
     for (size_t i = 0; i < 2 * EqusProj.nr_of_rows(); ++i)
-        NewInd.push_back(TRUE);
+        NewInd.emplace_back(TRUE);
 
     if (dim1 > 1 && !only_projections)
         AllOrders[dim1] = order_supps(SuppsProj);
@@ -2799,19 +3238,31 @@ void ProjectAndLift<IntegerPL, IntegerRet>::finalize_latt_point(vector<IntegerRe
 #pragma omp atomic
     TotalNrLP++;
 
+/*
+    if(TotalNrLP % 10000 == 0)
+#pragma omp critical(NRLP)
+{
+    verboseOutput() << "total number of lattice oints >= "  << TotalNrLP << endl;
+
+    for(auto& tt: Deg1Thread)
+        cout << tt.size() << " " ;
+    cout << " --- " << Deg1Points.size() <<   endl;
+}
+*/
+
     if (!count_only)
-        Deg1Thread[tn].push_back(NewPoint);
+        Deg1Thread[tn].emplace_back(NewPoint);
 
     if (Grading.size() > 0) {
-        long deg = convertToLong(v_scalar_product(Grading, NewPoint));
+        long long deg = convertToLong(v_scalar_product(Grading, NewPoint));
         if (deg >= 0) {
-            if (deg >= (long)h_vec_pos_thread[tn].size())
+            if (deg >= (long long)h_vec_pos_thread[tn].size())
                 h_vec_pos_thread[tn].resize(deg + 1);
             h_vec_pos_thread[tn][deg]++;
         }
         else {
             deg *= -1;
-            if (deg >= (long)h_vec_neg_thread[tn].size())
+            if (deg >= (long long)h_vec_neg_thread[tn].size())
                 h_vec_neg_thread[tn].resize(deg + 1);
             h_vec_neg_thread[tn][deg]++;
         }
@@ -2837,7 +3288,7 @@ void ProjectAndLift<IntegerPL, IntegerRet>::splice_into_short_deg1_points(list<v
                 throw NoComputationException("Range short int not sufficient");
             short_sol[i] = bridge;
         }
-        ShortDeg1Points.push_back(short_sol);
+        ShortDeg1Points.emplace_back(short_sol);
         Deg1PointsComputed.pop_front();
     }
 }
@@ -2875,6 +3326,8 @@ size_t our_counter = 0;
 ///---------------------------------------------------------------------------
 template <typename IntegerPL, typename IntegerRet>
 void ProjectAndLift<IntegerPL, IntegerRet>::lift_points_to_this_dim(list<vector<IntegerRet> >& Deg1Proj) {
+
+    // Matrix<IntegerRet>(Deg1Proj).debug_print();
     if (Deg1Proj.empty())
         return;
 
@@ -3007,7 +3460,7 @@ void ProjectAndLift<IntegerPL, IntegerRet>::lift_points_to_this_dim(list<vector<
                                 finalize_latt_point(NewPoint, tn);
                             }
                             else{
-                                Deg1Thread[tn].push_back(NewPoint);
+                                Deg1Thread[tn].emplace_back(NewPoint);
                             }
                         }
                     }
@@ -3053,6 +3506,8 @@ void ProjectAndLift<IntegerPL, IntegerRet>::lift_points_to_this_dim(list<vector<
                 DoneWithDim[dim1] = true;
             }
         }
+        // cout << "SSSSSS " << Deg1Lifted.size() << endl;
+        // cout << "DDDDD " << Deg1Lifted.front();
         lift_points_to_this_dim(Deg1Lifted);
         Deg1Lifted.clear();
 
@@ -3127,7 +3582,7 @@ void ProjectAndLift<IntegerPL, IntegerRet>::compute_latt_points() {
 
     if(start_list.empty()){
         vector<IntegerRet> start(1, GD);
-        start_list.push_back(start);
+        start_list.emplace_back(start);
     }
     lift_points_to_this_dim(start_list);
     NrLP[EmbDim] = TotalNrLP;
@@ -3189,11 +3644,13 @@ void ProjectAndLift<IntegerPL, IntegerRet>::initialize(const Matrix<IntegerPL>& 
     check_simplicity_cand = false;
     stored_local_solutions = false;
     use_short_int = false;
+    forced_patching = false;
     no_heuristic_minimization = false;
     TotalNrLP = 0;
     min_return_patch = 0;
     NrLP.resize(EmbDim + 1);
     nr_time_printed = 0;
+    old_min_fall_back = 0;
 
     Congs = Matrix<IntegerRet>(0, EmbDim + 1);
 
@@ -3333,6 +3790,11 @@ void ProjectAndLift<IntegerPL, IntegerRet>::set_cong_order_patches(bool on_off) 
 template <typename IntegerPL, typename IntegerRet>
 void ProjectAndLift<IntegerPL, IntegerRet>::set_primitive() {
     primitive = true;
+}
+//---------------------------------------------------------------------------
+template <typename IntegerPL, typename IntegerRet>
+void ProjectAndLift<IntegerPL, IntegerRet>::set_forced_patching(bool onoff) {
+    forced_patching = onoff;
 }
 
 //---------------------------------------------------------------------------
@@ -3476,7 +3938,7 @@ void ProjectAndLift<IntegerPL, IntegerRet>::compute(bool all_points, bool liftin
         }
         else{
             if(verbose)
-                verboseOutput() << "for general system" << endl;
+                verboseOutput() << " for general system" << endl;
             compute_projections(EmbDim, 1, StartInd, StartPair, StartParaInPair, StartRank);
         }
         //restrict_congruences();
@@ -3530,7 +3992,7 @@ void ProjectAndLift<IntegerPL, IntegerRet>::put_short_deg1Points_into(vector<vec
     assert(!use_LLL);
 
     while (!ShortDeg1Points.empty()) {
-        LattPoints.push_back(ShortDeg1Points.front());
+        LattPoints.emplace_back(std::move(ShortDeg1Points.front()));
         ShortDeg1Points.pop_front();
     }
 }
@@ -3541,10 +4003,10 @@ void ProjectAndLift<IntegerPL, IntegerRet>::put_deg1Points_into(vector<vector< I
 
     while (!Deg1Points.empty()) {
         if (use_LLL) {
-            LattPoints.push_back(LLL_Coordinates.from_sublattice(Deg1Points.front()));
+            LattPoints.emplace_back(LLL_Coordinates.from_sublattice(std::move(Deg1Points.front())));
         }
         else
-            LattPoints.push_back(Deg1Points.front());
+            LattPoints.emplace_back(std::move(Deg1Points.front()));
         Deg1Points.pop_front();
     }
 }
@@ -3558,16 +4020,16 @@ void ProjectAndLift<IntegerPL, IntegerRet>::put_eg1Points_into(Matrix<IntegerRet
         for(auto& p: ShortDeg1Points){
             for(size_t i= 0; i < bridge.size(); ++i)
                 bridge[i] = p[i];
-            Deg1Points.push_back(bridge);
+            Deg1Points.emplace_back(bridge);
         }
     }
 
     while (!Deg1Points.empty()) {
         if (use_LLL) {
-            LattPoints.append(LLL_Coordinates.from_sublattice(Deg1Points.front()));
+            LattPoints.append(LLL_Coordinates.from_sublattice(std::move(Deg1Points.front())));
         }
         else
-            LattPoints.append(Deg1Points.front());
+            LattPoints.append(std::move(Deg1Points.front()));
         Deg1Points.pop_front();
     }
 }
@@ -3636,13 +4098,18 @@ void ProjectAndLift<IntegerPL, IntegerRet>::setOptions(const ConeProperties& ToC
     if(is_split_patching)
         StartTime(stop_ckeck_begin);
 
-    if(ToCompute.test(ConeProperty::FusionRings) || ToCompute.test(ConeProperty::SimpleFusionRings)){
+    if(ToCompute.test(ConeProperty::FusionRings) || ToCompute.test(ConeProperty::SimpleFusionRings)
+         || ToCompute.test(ConeProperty::SingleFusionRing)
+    ){
         fusion_rings_computation = true;
         fusion.set_options(ToCompute, our_verbose);
     }
 
     if(ToCompute.test(ConeProperty::ShortInt))
         use_short_int = true;
+
+    if(ToCompute.test(ConeProperty::Patching))
+        forced_patching = true;
 
     if(ToCompute.test(ConeProperty::NoHeuristicMinimization))
         no_heuristic_minimization = true;
@@ -3668,15 +4135,38 @@ void ProjectAndLift<IntegerPL, IntegerRet>::setOptions(const ConeProperties& ToC
     }
 }
 
+template <typename IntegerPL, typename IntegerRet>
+void ProjectAndLift<IntegerPL, IntegerRet>::getResults(Matrix<IntegerRet>& Deg1Ret, size_t& NrLPRet,
+                                                       vector<num_t>& h_vec_pos, vector<num_t>& h_vec_neg){
+
+    if(!only_single_point){
+            put_eg1Points_into(Deg1Ret);
+            NrLPRet = getNumberLatticePoints();
+        }
+    else{
+        vector<IntegerRet> SLPRet;
+        put_single_point_into(SLPRet);
+        if(SLPRet.size() > 0){
+            Deg1Ret.append(SLPRet);
+        }
+    }
+    get_h_vectors(h_vec_pos, h_vec_neg);
+}
+
+
+
+
 //---------------------------------------------------------------------------
 
+// template class ProjectAndLift<long, long long>;
+// template class ProjectAndLift<mpz_class, long long>;
+// template class ProjectAndLift<nmz_float, nmz_float>;
+
 template class ProjectAndLift<mpz_class, mpz_class>;
-template class ProjectAndLift<long, long long>;
-template class ProjectAndLift<mpz_class, long long>;
 template class ProjectAndLift<long long, long long>;
 template class ProjectAndLift<nmz_float, mpz_class>;
 template class ProjectAndLift<nmz_float, long long>;
-// template class ProjectAndLift<nmz_float, nmz_float>;
+// template class ProjectAndLift<short, short>;
 #ifndef NMZ_MIC_OFFLOAD  // offload with long is not supported
 template class ProjectAndLift<long, long>;
 template class ProjectAndLift<nmz_float, long>;
@@ -3690,8 +4180,186 @@ template class ProjectAndLift<renf_elem_class, mpz_class>;
 
 // interface cone/project-and-lift
 
+// addítions to cinstructor
+template <typename IntegerPL, typename IntegerRet, typename IntegerCone>
+void setData(ProjectAndLift<IntegerPL, IntegerRet>& PL,Cone<IntegerCone>&  C,
+                                     const ConeProperties& ToCompute,
+                                     const Matrix<IntegerCone>& Verts,
+                                     const Matrix<IntegerCone>& Congs,
+                                     const vector<IntegerCone>& GradingOnPolytope,
+                                     const bool primitive,
+                                     const bool prverbose,
+                                     const OurPolynomialSystem<IntegerCone>& PolyEqus,
+                                     const OurPolynomialSystem<IntegerCone>& PolyInequs ){
+
+    Matrix<IntegerRet> CongsRet;
+    convert(CongsRet, Congs);
+    PL.set_congruences(CongsRet);
+
+    PL.setFusion(C.getFusionBasicCone());
+    PL.setOptions(ToCompute, primitive, C.getVerbose());
+
+    IntegerRet GDRet = convertTo<IntegerRet>(C.getGradingDenomRaw());
+
+    PL.set_grading_denom(GDRet);
+    vector<IntegerRet> GOPRet;
+    convert(GOPRet, GradingOnPolytope);
+    PL.set_grading(GOPRet);
+    Matrix<IntegerPL> VertsPL;
+    convert(VertsPL, Verts);
+    PL.set_vertices(VertsPL);
+
+    OurPolynomialSystem<IntegerRet> PolyEqus_Ret;
+    OurPolynomialSystem<IntegerRet> PolyInequs_Ret;
+    convert(PolyEqus_Ret, PolyEqus);
+    convert(PolyInequs_Ret, PolyInequs);
+    PL.set_PolyEquations(PolyEqus_Ret, ToCompute.test(ConeProperty::MinimizePolyEquations));
+    PL.set_PolyInequalities(PolyInequs_Ret);
+    if(PolyInequs.size() > 0 || PolyEqus.size() > 0)
+        PL.set_LLL(false);
+}
+
+template<typename IntegerCone>
+void make_Ind_Verts(const Cone<IntegerCone>& C,const Matrix<IntegerCone>& Supps,  const Matrix<IntegerCone>& Gens, vector<dynamic_bitset>& Ind, Matrix<IntegerCone>& Verts){
+
+    Ind = vector<dynamic_bitset>(Supps.nr_of_rows(), dynamic_bitset(Gens.nr_of_rows()));
+    for (size_t i = 0; i < Supps.nr_of_rows(); ++i)
+        for (size_t j = 0; j < Gens.nr_of_rows(); ++j)
+            if (v_scalar_product(Supps[i], Gens[j]) == 0)
+                Ind[i][j] = true;
+
+    if (C.isComputed(ConeProperty::Generators)) {
+        vector<key_t> choice = identity_key(Gens.nr_of_rows());  // Gens.max_rank_submatrix_lex();
+        if (choice.size() >= C.getEmbeddingDim())
+            Verts = Gens.submatrix(choice);
+    }
+}
+
+
 #ifdef ENFNORMALIZ
-// special version to avoid problems with machine integer etc.
+
+// functions that help converting a renf calculation into integer. Possible forc
+// fusion rings.
+
+template <typename IntCompute>
+vector<IntCompute> positive_maker(const vector<renf_elem_class>& inequ ){
+
+    vector<IntCompute> pos(inequ.size());
+    for(size_t j = 1; j < pos.size(); ++j){
+        pos[j] = - convertTo<IntCompute>(Iabs(inequ[j]).floor());
+    }
+
+    // we cannot exclude that a d_i in the type is < 1
+    // and safeguard against this case
+    renf_elem_class addendum = 0;
+    for(size_t j = 1; j < inequ.size(); ++j){
+        if((inequ[j] < 0) && pos[j]== 0 ){
+            pos[j] = -1;
+            addendum += Iabs(inequ[j]);
+        }
+    }
+
+    addendum += inequ[0];
+    pos[0] = convertTo<IntCompute>(addendum.ceil());
+
+    return pos;
+}
+
+// function conveerting the computation of fusion rings over number fields into a purely
+// integer computation. A somewhat tricky point is the use of positivirty_maker  to
+// make patching possible.
+
+template <typename IntCompute>
+void project_and_lift(Cone<renf_elem_class>&  C, const ConeProperties& ToCompute,
+                                             Matrix<renf_elem_class>& Deg1,
+                                             const Matrix<renf_elem_class>& Supps,
+                                             const OurPolynomialSystem<renf_elem_class>& PolyEqus) {
+
+    bool count_only = ToCompute.test(ConeProperty::NumberLatticePoints);
+    bool all_points = !ToCompute.test(ConeProperty::SingleFusionRing)
+                      && !ToCompute.test(ConeProperty::SingleLatticePoint);
+    // Supps.debug_print();
+
+    size_t rank = C.getRankRaw();
+    vector<dynamic_bitset> Dummy;
+    size_t dim = Supps.nr_of_columns();
+    bool primitive = true;
+
+    // first we split the inequalities/equations into dumensiion equations and others
+    Matrix<renf_elem_class> DimEquations(0,dim);
+    Matrix<renf_elem_class> OtherSupps(0,dim);
+    renf_elem_class Zero = 0;
+
+    // Fhe dimension equations have been split into pairs of inequalities.
+    // The following keeps this structure, even if we treat them as equations
+    // for the passage to Int.
+    for(size_t i = 0; i < Supps.nr_of_rows(); ++i){
+        bool other = true;
+        for(size_t j = 0; j < dim; ++j){
+            if(!Supps[i][j].is_integer()){
+                other = false;
+                break;
+            }
+        }
+        if(other)
+            OtherSupps.append(Supps[i]);
+        else
+            DimEquations.append(Supps[i]);
+    }
+
+    Matrix<IntCompute> OtherSupps_Int;
+    convert(OtherSupps_Int, OtherSupps);
+    // OtherSupps_Int.debug_print('O');
+
+    Matrix<IntCompute> DimEquations_Int(0, dim);
+    // DimEquations.debug_print('D');
+    for(size_t i = 0; i < DimEquations.nr_of_rows(); ++i){
+
+        bool upper_inequality = true;
+        for(size_t j = 1; j < DimEquations.nr_of_columns(); ++j){
+            if(DimEquations[i][j] > 0){
+                upper_inequality = false;
+                break;
+            }
+        }
+        if(upper_inequality)
+            DimEquations_Int.append(positive_maker<IntCompute>(DimEquations[i]));
+
+        vector<renf_elem_class> summands = DimEquations[i];
+        summands.pop_back();
+        Matrix<long long> Split_ll = SplitRepresentation(- DimEquations[i].back(), summands);
+        Matrix<IntCompute> Split;
+        convert(Split, Split_ll);
+        DimEquations_Int.append(Split);
+
+        if(!upper_inequality)
+            continue;
+    }
+
+    auto TotalSupps_Int = DimEquations_Int;
+    TotalSupps_Int.append(OtherSupps_Int);
+
+    // TotalSupps_Int.debug_print();
+
+    auto PL = ProjectAndLift<IntCompute, IntCompute>(TotalSupps_Int, Dummy, rank);
+
+    PL.setFusion(C.getFusionBasicCone());
+    PL.setOptions(ToCompute, primitive, C.getVerbose());
+
+    OurPolynomialSystem<IntCompute> PolyEqus_Int;
+    convert(PolyEqus_Int, PolyEqus);
+    PL.set_PolyEquations(PolyEqus_Int, ToCompute.test(ConeProperty::MinimizePolyEquations));
+    PL.compute(all_points, false, count_only);
+
+    vector<num_t> dummy;
+    size_t NRLP;
+    Matrix<IntCompute> Deg1_Int(0,Supps.nr_of_columns());
+    PL.getResults(Deg1_Int, NRLP, dummy, dummy);
+    C.setNumberLatticePoints(NRLP);
+    convert(Deg1, Deg1_Int);
+}
+
+// special version since renf_elem_class can't be IntgereRet
 template <>
 void project_and_lift(Cone<renf_elem_class>&  C, const ConeProperties& ToCompute,
                                              Matrix<renf_elem_class>& Deg1,
@@ -3702,61 +4370,53 @@ void project_and_lift(Cone<renf_elem_class>&  C, const ConeProperties& ToCompute
                                              const bool primitive,
                                              const OurPolynomialSystem<renf_elem_class>& PolyEqus,
                                              const OurPolynomialSystem<renf_elem_class>& PolyInequs) {   // no primitive vgersion yet for renf
+
+    // we go to an integer computation for FusionRings
+    if(C.isFusionInput() || C.isFusionPartitionInput()){
+        bool short_allowed = false;
+    /* // it does not real oay in terms of RAM to use short integers whose range is diffoicult to control.
+        if(ToCompute.test(ConeProperty::ShortInt)){
+            short_allowed = true;
+            for(size_t i = 0; i < Supps.nr_of_rows(); ++i){
+                cout << Iabs(Supps[i][0]) << endl;
+                if(Iabs(Supps[i][0]).ceil() >= SHRT_MAX){
+                    short_allowed = false;
+                    if(verbose)
+                        verboseOutput() << "Input does not allow complete project-and-lift with integer type short" << endl;
+                    break;
+                }
+            }
+            if(short_allowed){
+                if(verbose)
+                    verboseOutput() << "Running complete project-and-lift with integer type short" << endl;
+                project_and_lift<short>(C, ToCompute,Deg1, Supps, PolyEqus);
+            }
+        } */
+        if(!short_allowed)
+            project_and_lift<long long>(C, ToCompute,Deg1, Supps, PolyEqus);
+        return;
+    }
+
     bool count_only = ToCompute.test(ConeProperty::NumberLatticePoints);
     bool all_points = !( ToCompute.test(ConeProperty::SingleLatticePoint) ||ToCompute.test(ConeProperty::SingleFusionRing) );
 
     vector<dynamic_bitset> Ind;
-    if(!primitive){
-        Ind = vector<dynamic_bitset>(Supps.nr_of_rows(), dynamic_bitset(Gens.nr_of_rows()));
-        for (size_t i = 0; i < Supps.nr_of_rows(); ++i)
-            for (size_t j = 0; j < Gens.nr_of_rows(); ++j)
-                if (v_scalar_product(Supps[i], Gens[j]) == 0)
-                    Ind[i][j] = true;
-    }
-
-    size_t rank = C.getRankRaw();
-
     Matrix<renf_elem_class> Verts;
-    if(!primitive){
-        if (C.isComputed(ConeProperty::Generators)) {
-            vector<key_t> choice = identity_key(Gens.nr_of_rows());  // Gens.max_rank_submatrix_lex();
-            if (choice.size() >= C.getEmbeddingDim())
-                Verts = Gens.submatrix(choice);
-        }
-    }
-
-    // Matrix<mpz_class> Raw(0, Gens.nr_of_columns());
+    if(!primitive)
+        make_Ind_Verts(C,Supps, Gens,Ind, Verts);
+    size_t rank = C.getRankRaw();
 
     vector<renf_elem_class> Dummy;
     ProjectAndLift<renf_elem_class, mpz_class> PL;
     PL = ProjectAndLift<renf_elem_class, mpz_class>(Supps, Ind, rank);
-
-    PL.setFusion(C.getFusionBasicCone());
-    PL.setOptions(ToCompute, primitive, C.getVerbose());
-
-    PL.set_grading_denom(1);
-    PL.set_vertices(Verts);
-    OurPolynomialSystem<mpz_class> PolyEqus_mpz;
-    convert(PolyEqus_mpz, PolyEqus);
-    PL.set_PolyEquations(PolyEqus_mpz, ToCompute.test(ConeProperty::MinimizePolyEquations));
-    OurPolynomialSystem<mpz_class> PolyInequs_mpz;
-    convert(PolyInequs_mpz, PolyInequs);
-    PL.set_PolyInequalities(PolyInequs_mpz);
+    setData(PL, C, ToCompute, Verts, Congs, GradingOnPolytope, primitive, verbose, PolyEqus, PolyInequs);
     PL.compute(all_points, false, count_only);
 
+    vector<num_t> dummy;
+    size_t NRLP;
     Matrix<mpz_class> Deg1_mpz(0,Supps.nr_of_columns());
-
-    if(all_points){
-            PL.put_eg1Points_into(Deg1_mpz);
-            C.setNumberLatticePoints(PL.getNumberLatticePoints());
-        }
-    else{
-        vector<mpz_class> SLP;
-        PL.put_single_point_into(SLP);
-        if(SLP.size() > 0){
-            Deg1_mpz.append(SLP);
-        }
-    }
+    PL.getResults(Deg1_mpz, NRLP, dummy, dummy);
+    C.setNumberLatticePoints(NRLP);
 
     convert(Deg1, Deg1_mpz);
 
@@ -3779,28 +4439,14 @@ void project_and_lift(Cone<Integer>&  C, const ConeProperties& ToCompute,
     bool float_projection = ToCompute.test(ConeProperty::ProjectionFloat);
     bool count_only = ToCompute.test(ConeProperty::NumberLatticePoints);
     bool all_points = !( ToCompute.test(ConeProperty::SingleLatticePoint) ||ToCompute.test(ConeProperty::SingleFusionRing) );
+
     vector<dynamic_bitset> Ind;
-
-    if (!primitive && !C.isParallelotope()) {
-        Ind = vector<dynamic_bitset>(Supps.nr_of_rows(), dynamic_bitset(Gens.nr_of_rows()));
-        for (size_t i = 0; i < Supps.nr_of_rows(); ++i)
-            for (size_t j = 0; j < Gens.nr_of_rows(); ++j)
-                if (v_scalar_product(Supps[i], Gens[j]) == 0)
-                    Ind[i][j] = true;
-    }
-
-    size_t rank = C.getRankRaw();
-
     Matrix<Integer> Verts;
-        if(!primitive){
-        if (C.isComputed(ConeProperty::Generators)) {
-            vector<key_t> choice = identity_key(Gens.nr_of_rows());  // Gens.max_rank_submatrix_lex();
-            if (choice.size() >= C.getEmbeddingDim())
-                Verts = Gens.submatrix(choice);
-        }
-    }
-
+    if(!primitive)
+        make_Ind_Verts(C,Supps, Gens,Ind, Verts);
+    size_t rank = C.getRankRaw();
     vector<num_t> h_vec_pos, h_vec_neg;
+    size_t NRLP;
 
     if (float_projection) {  // conversion to float inside project-and-lift
         // vector<Integer> Dummy;
@@ -3809,78 +4455,33 @@ void project_and_lift(Cone<Integer>&  C, const ConeProperties& ToCompute,
             PL = ProjectAndLift<Integer, MachineInteger>(Supps, Ind, rank);
         else
             PL = ProjectAndLift<Integer, MachineInteger>(Supps, C.getPair(), C.getParaInPair(), rank);
-        Matrix<MachineInteger> CongsMI;
-        convert(CongsMI, Congs);
-        PL.set_congruences(CongsMI);
-        PL.set_grading_denom(convertTo<MachineInteger>(C.getGradingDenomRaw()));
-        vector<MachineInteger> GOPMI;
-        convert(GOPMI, GradingOnPolytope);
-        PL.set_grading(GOPMI);
-        PL.set_verbose(verbose);
-        PL.set_LLL(!ToCompute.test(ConeProperty::NoLLL));
-        PL.set_no_relax(ToCompute.test(ConeProperty::NoRelax));
-        PL.set_vertices(Verts);
+        setData(PL, C, ToCompute, Verts, Congs, GradingOnPolytope, primitive, verbose, PolyEqus, PolyInequs);
 
         PL.compute(true, true, count_only);  // the first true for all_points, the second for float
         Matrix<MachineInteger> Deg1MI(0, Deg1.nr_of_columns());
-        PL.put_eg1Points_into(Deg1MI);
+        PL.getResults(Deg1MI, NRLP, h_vec_pos, h_vec_neg);
+        C.setNumberLatticePoints(NRLP);
         convert(Deg1, Deg1MI);
-        C.setNumberLatticePoints(PL.getNumberLatticePoints());
-        PL.get_h_vectors(h_vec_pos, h_vec_neg);
     }
     else {
         if (C.getChangeIntegerType()) {
             Matrix<MachineInteger> Deg1MI(0, Deg1.nr_of_columns());
             // Matrix<MachineInteger> GensMI;
-            Matrix<MachineInteger> SuppsMI;
             try {
                 // convert(GensMI,Gens);
+                Matrix<MachineInteger> SuppsMI;
                 convert(SuppsMI, Supps);
-                MachineInteger GDMI = convertTo<MachineInteger>(C.getGradingDenomRaw());
                 ProjectAndLift<MachineInteger, MachineInteger> PL;
                 if (!C.isParallelotope() || primitive)
                     PL = ProjectAndLift<MachineInteger, MachineInteger>(SuppsMI, Ind, rank);
                 else
                     PL = ProjectAndLift<MachineInteger, MachineInteger>(SuppsMI, C.getPair(), C.getParaInPair(), rank);
-                Matrix<MachineInteger> CongsMI;
-                convert(CongsMI, Congs);
-                PL.set_congruences(CongsMI);
-
-                PL.setFusion(C.getFusionBasicCone());
-                PL.setOptions(ToCompute, primitive, C.getVerbose());
-
-                PL.set_grading_denom(GDMI);
-                vector<MachineInteger> GOPMI;
-                convert(GOPMI, GradingOnPolytope);
-                PL.set_grading(GOPMI);
-                Matrix<MachineInteger> VertsMI;
-                convert(VertsMI, Verts);
-                PL.set_vertices(VertsMI);
-
-                OurPolynomialSystem<MachineInteger> PolyEqus_MI;
-                OurPolynomialSystem<MachineInteger> PolyInequs_MI;
-                convert(PolyEqus_MI, PolyEqus);
-                convert(PolyInequs_MI, PolyInequs);
-                PL.set_PolyEquations(PolyEqus_MI, ToCompute.test(ConeProperty::MinimizePolyEquations));
-                PL.set_PolyInequalities(PolyInequs_MI);
-                if(PolyInequs.size() > 0 || PolyEqus.size() > 0)
-                    PL.set_LLL(false);
+                setData(PL, C, ToCompute, Verts, Congs, GradingOnPolytope, primitive, verbose, PolyEqus, PolyInequs);
 
                 PL.compute(all_points, false, count_only);
+                PL.getResults(Deg1MI, NRLP, h_vec_pos, h_vec_neg);
+                C.setNumberLatticePoints(NRLP);
 
-                if(all_points){
-                    PL.put_eg1Points_into(Deg1MI);
-                    C.setNumberLatticePoints(PL.getNumberLatticePoints());
-                }
-                else{
-                    vector<MachineInteger> SLP_MI;
-                    PL.put_single_point_into(SLP_MI);
-                    if(SLP_MI.size() > 0){
-                        Deg1MI.append(SLP_MI);
-                    }
-                }
-
-                PL.get_h_vectors(h_vec_pos, h_vec_neg);
             } catch (const ArithmeticException& e) {
                 if (verbose) {
                     verboseOutput() << e.what() << endl;
@@ -3899,34 +4500,11 @@ void project_and_lift(Cone<Integer>&  C, const ConeProperties& ToCompute,
                 PL = ProjectAndLift<Integer, Integer>(Supps, Ind, rank);
             else
                 PL = ProjectAndLift<Integer, Integer>(Supps, C.getPair(), C.getParaInPair(), rank);
-            PL.set_congruences(Congs);
-
-            PL.setFusion(C.getFusionBasicCone());
-            PL.setOptions(ToCompute, primitive, C.getVerbose());
-
-            PL.set_grading_denom(C.getGradingDenomRaw());
-            PL.set_grading(GradingOnPolytope);
-            PL.set_vertices(Verts);
-            PL.set_PolyEquations(PolyEqus, ToCompute.test(ConeProperty::MinimizePolyEquations));
-            PL.set_PolyInequalities(PolyInequs);
-            if(PolyInequs.size() > 0 || PolyEqus.size() > 0)
-                PL.set_LLL(false);
+            setData(PL, C, ToCompute, Verts, Congs, GradingOnPolytope, primitive, verbose, PolyEqus, PolyInequs);
 
             PL.compute(all_points, false, count_only);
-
-            if(all_points){
-                    PL.put_eg1Points_into(Deg1);
-                    C.setNumberLatticePoints(PL.getNumberLatticePoints());
-                }
-            else{
-                vector<Integer> SLP;
-                PL.put_single_point_into(SLP);
-                if(SLP.size() > 0){
-                    Deg1.append(SLP);
-                }
-            }
-
-            PL.get_h_vectors(h_vec_pos, h_vec_neg);
+            PL.getResults(Deg1, NRLP, h_vec_pos, h_vec_neg);
+            C.setNumberLatticePoints(NRLP);
         }
     }
 

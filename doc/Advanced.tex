@@ -208,7 +208,13 @@ Under certain conditions coarse project-and-lift is modified. Instead of proceed
 \begin{itemize}
 	\itemtt[NoPatching]
 \end{itemize}
-To see the effect, try \verb|baby.in| as it is and with \verb|NoPatching|.
+To see the effect, try \verb|baby.in| as it is and with \verb|NoPatching|. 
+
+However, in certain cases patching does not work well and Normaliz tries to suppress patching in such cases. To give the user full control, there is also the option
+\begin{itemize}
+	\itemtt[Patching]
+\end{itemize}
+
 
 The patching algorithm and the use of polynomial equations was developed for computations of fusion rings reported in \cite{ABPP} and extensions.
 
@@ -254,7 +260,7 @@ Finally it is possible to define the patching order by hand. To this end one use
 \begin{itemize}
 	\itemtta[<project>.order.patches]{project>.order.patches}
 \end{itemize}
-It contains a sequence of numbers: the first is the number \verb|<n>| of patches that follow, and then the first \verb|<n>| patches are inserted in this order. The remaining ones are inserted linearly.
+It starts with the string \verb*|nr_patches|, followed by a sequence of numbers: the first is the number \verb|<n>| of patches, and these  \verb|<n>| patches are inserted in the given order. The remaining patches are inserted linearly. However, it is difficult to beat the order chosen by Normaliz.
 
 The system of polynomial equations or inequalities  can be highly overdetermined. For example, this true for the associativity conditions of fusion rings (see Appendix \ref{fusion_rings}). In very rare cases it could be useful to use
 \begin{itemize}
@@ -352,7 +358,7 @@ The main advantage is that it does not store the lattice points and therefore ca
 
 \verb|NumberLatticePoints| uses project-and-lift (with floating point if \verb|ProjectionFloat| is set). Therefore don't block it. If the number of lattice points is so large that memory becomes a problem, then the primal and the dual algorithm will most likely not be able to compute them.
 
-\subsubsection{A single lattice oint}\label{single_latt_point}
+\subsubsection{A single lattice point}\label{single_latt_point}
 
 One can ask for a single lattice point by 
 \begin{itemize}
@@ -435,7 +441,7 @@ uses its own algorithm for finding optimal subdivision points, based on project-
 
 Normaliz tries to subdivide a simplicial cone if it has determinant $\ge 10^8$ or $10^7$ if the Hilbert basis is computed. Both methods are used recursively via stellar subdivision until simplicial cones with determinant $< 10^6$ have been reached or no further improvement is possible. All subdivision points are then collected, and the start simplicial cone is subdivided with bottom decomposition, which in general leads to substantial further improvement.
 
-The following table contains some performance data for subdivisions based on the Normaliz method (default mode, parallelization with~$8$~threads).
+The following table contains 2016 performance data for subdivisions based on the Normaliz method (default mode, parallelization with~$8$~threads).
 \begin{center}
 	\setlength{\tabcolsep}{3.2pt}
 	\renewcommand{\arraystretch}{1.2}
@@ -452,9 +458,9 @@ The following table contains some performance data for subdivisions based on the
 	\end{tabular}
 \end{center}
 
-A good nonsimplicial example showing the subdivision at work is \verb|hickerson-18plus1.in| with option \verb|-q|.
+A good nonsimplicial example showing the subdivision at work is \verb|hickerson-18plus1.in|. Another good example is \verb*|Jupiter.iin|.
 
-Note: After subdivision the decomposition of the cone may no longer be a triangulation in the strict sense, but a decomposition that we call a \emph{nested triangulation}; see Section~\ref{nested}. If the creation of a nested triangulation must be blocked, one uses the option \verb|NoSubdivision|. Inevitably it blocks the subdivision of large simplicial cones.
+Note: After subdivision the decomposition of the cone may no longer be a triangulation in the strict sense, but a decomposition that we call a \emph{nested triangulation}; see Section~\ref{nested}.
 
 \emph{Remark}\enspace The bounds mentioned above work well up to dimension $\approx 10$. For a fixed determinant, the probability for finding a subdivision point decreases rapidly.
 
@@ -1127,7 +1133,7 @@ Note that \verb|Integral| automatically sets \verb|NoGradingDenom| since the pol
 
 Note: integrals can be computed by signed decomposition, and Normaliz chooses this variant if it seems better. Nevertheless you can control it by \ttt{SignedDec} and \ttt{NoSignedDec}. Fixed precision set by \verb|decimal_digits| is used for integrals as well.
 
-\subsection{Various options for Hilbert or weighted Ehrhart series and quasipolyn0omials}\label{expansion}
+\subsection{Options for Hilbert or weighted Ehrhart series and quasipolynomials}\label{expansion}
 
 Normaliz can compute the expansion of the Hilbert function or the weighted Ehrhart function up to a given degree. To this end its expands the series. For the Hilbert function there is a second possibility by lattice point computation.
 
@@ -1234,9 +1240,9 @@ By default Normaliz computes the quasipolynomial only if the period does not exc
 NoPeriodBound
 \end{Verbatim}
 
-\subsubsection{Suppressing the quasi polynomial}
+\subsubsection{Suppressing the quasipolynomial}
 
-In Section \ref{highest_coeff} we have already described an option that can be used to tame the potentially very large output of the Hilbert or Ehrhart quasipolynomial.  Amore radical choice is the variant
+In Section \ref{highest_coeff} we have already described an option that can be used to tame the potentially very large output of the Hilbert or Ehrhart quasipolynomial.  A more radical choice is the variant
 \begin{itemize}
 	\itemtt[NoQuasiPolynomial]
 \end{itemize}
@@ -1489,7 +1495,7 @@ module rank = 1
 1 basis elements of maximal subspace:
 1 -1 0
 
-2 support hyperplanes of polyhedron (homogenized):
+2 planes of polyhedron (homogenized):
 0 0 1
 3 3 2
 \end{Verbatim}
@@ -1539,56 +1545,17 @@ From the output:
 
 One should note that the maximal subspace is generated by the smallest face that contains all invertible elements. Therefore, in order to make all vectors in a face invertible, it is enough to put a single vector from the interior of the face into \verb|subspace|.
 
-\subsubsection{Data relative to the original monoid}
-
-If original monoid generators are defined, there are two data related to them that must be read with care.
-
-First of all, we consider the original monoid generators as being built from the vectors in \verb|cone| or \verb|cone_and_lattice| plus the vectors in \verb|subspace| and additionally the negative of the sum of the latter (as pointed out above).
-
-The test for ``Original monoid is integrally closed'' is correct -- it returns \verb|true| if and only if the original monoid as just defined indeed equals the computed integral closure. (There was a mistake in version~3.0.)
-
-The ``module generators over the original monoid'' only refer to the \emph{image} of the original monoid and the image of the integral closure \emph{modulo the maximal subspace}. They do not take into account that the unit group of the integral closure may not be generated by the original generators. An example in which the lack of integral closedness is located in the unit group (\verb|normface.in|):
-
-\begin{Verbatim}
-amb_space 5
-cone 4
-0 0 0 1 1
-1 0 0 1 1
-0 1 0 1 1
-0 0 1 1 1
-subspace 4
-0 0 0 0 1
-1 0 0 0 1
-0 1 0 0 1
-1 1 2 0 1
-\end{Verbatim}
-
-From the output file:
-
-\begin{Verbatim}
-...
-dimension of maximal subspace = 4
-original monoid is not integrally closed  in chosen lattice
-unit group index = 2
-...
-
-1 lattice points in polytope (Hilbert basis elements of degree 1):
-0 0 0 1 0
-...
-1 module generators over original monoid:
-0 0 0 0 0
-\end{Verbatim}
-The original monoid is not integrally closed since the unit group of the integral closure is strictly larger than that of the original monoid: the extension has index $2$, as indicated. The quotients modulo the unit groups are equal, as can be seen from the generator over the original monoid or the Hilbert basis (of the integral closure) that is contained in the original monoid.
-
-
 \subsection{Exporting the triangulation}\label{Triang}
 
-The primal algorithm of Normaliz is based on ``triangulations''. What we call a ``triangulation'' here, is often only a collection of simplicial cones with properties that come close to those of a triangulation in the strict sense. Without being asked explicitly, Normaliz does not try to store and export its computational tool. In the file \verb|<project>.out| you can sometimes see words ``partial'' and ``nested''. ``Partial'' means that only a subset of the cone has been triangulated, and ``nested'' is explained below.
+The primal algorithm of Normaliz is based on ``triangulations''. What we call a ``triangulation'' here, is often only a collection of simplicial cones with properties that come close to those of a triangulation in the strict sense. ``Strict'' menas: the intersection of faces of two simplices is a face of both of them. Without being asked explicitly, Normaliz does not try to store and export its computational tool. In the file \verb|<project>.out| you can sometimes see words ``partial'' and ``nested''. ``Partial'' means that only a subset of the cone has been ``triangulated'', and ``nested'' is explained below.
 But if the user wants Normaliz to export a triangulation, then a triangulation in the strict sense is computed.
 
-The option \ttt{Triangulation}, \ttt{-T} asks Normaliz to export a triangulation by writing the files
+The option 
+\begin{itemize}
+\itemtt[Triangulation, -T]
+\end{itemize}	
+asks Normaliz to export a triangulation by writing the files
 \ttt{<project>.tgn} and \verb|<project>.tri|:
-
 \begin{itemize}
 	
 	\itemtt[tgn] The file \ttt{tgn} contains a matrix of vectors (in the
@@ -1644,12 +1611,14 @@ In addition to the files \verb|<project>.tgn| and \verb|<project>.tri|, also the
 \textbf{Note:}\enspace Normaliz (now) allows the computation of triangulations for all input. In the homogeneous case it computes a triangulation of the (pointed quotient of the) cone $C$ defined by the input. It can then be interpreted as a triangulation of a cross-section polytope if a grading is given. In the inhomogeneous case for which the input defines a polyhedron $P$, $C$ is the cone over $P$. If $P$ is a polytope, then a triangulation of $C$ can again be identified with a triangulation of $P$. However, if $P$ is unbounded, the the triangulation of $C$ only induces a polyhedral decomposition of $P$ into subpolyhedra whose compact faces are simplices.
 
 \subsubsection{Nested triangulations}\label{nested}
-We explain what we mean by a nested triangulation, even if it cannot be exported.
+We explain what we mean by a nested triangulation, even if it cannot be exported. Normaliz uses (at least) three types of subdivision: (i) bottom decomposition (see \ref{bottom_dec}), (ii) recursive pyramid decompositions, as discussed in \cite{BIS}, and (iii) subdivisions of ``large'' simplicial cones into simplicial subcones (see \ref{subdiv}). As lomg as only (i) and (ii) are applied, strictness is not lost; see \cite{BIS} and \cite{BSS}. If \verb*|Triangulation| is combined with other computation goals that require (ii), then only the ``mother'' simplices resulting from (i) and (ii) are exported. 
+
 If Normaliz has subdivided a simplicial cone of a triangulation of the cone $C$, the resulting decomposition of $C$ may no longer be a triangulation in the strict sense. It is rather a \emph{nested triangulation}, namely a map from a rooted tree to the set of full-dimensional subcones of $C$ with the following properties:
 \begin{arab}
 	\item the root is mapped to $C$,
-	\item every other node is mapped to a full dimensional simplicial subcone,
-	\item the simplicial subcones corresponding to the branches at a node $x$ form a triangulation of the simplicial cone corresponding to $x$.
+	\item every other node is mapped to a full dimensional subcone,
+	\item the subcones corresponding to the branches at a node $x$ form a subdivision of the  cone corresponding to $x$,
+	 \item the cones corresponding to the leaves are simplicial.
 \end{arab}
 
 The following figure shows a nested triangulation:
@@ -1663,9 +1632,9 @@ The following figure shows a nested triangulation:
 	\end{tikzpicture}
 \end{center}
 
-For the Normaliz computations, nested triangulations are as good as ordinary triangulations, but in other applications the difference may matter. With the option \verb|-T|, Normaliz prints the leaves of the nested triangulation to the \verb|tri| file. They constitute the simplicial cones that are finally evaluated by Normaliz. The subdivision can be blocked by \verb|NoSubdivision|, independently of the computation goals.
+For the Normaliz computations, nested triangulations are as good as ordinary triangulations, but in other applications the difference may matter. The leaves constitute the simplicial cones that are finally evaluated by Normaliz.
 
-The triangulation is always plain if \verb|-T| is used, or if one of the refined triangulations below is computed.
+The triangulation is always strict if \verb|Triangulation| is used, or if one of the refined triangulations below is computed.
 
 \subsubsection{Disjoint decomposition}\label{Disjoint}
 
@@ -1709,7 +1678,11 @@ Normaliz can export the disjoint decomposition of the cone that it has computed.
 	\end{scriptsize}
 \end{center}
 
-If you want to access the disjoint decomposition, you must activate the computation goal \verb|ConeDecomposition| or use the command line option is \verb|-D|. As an example we compute \verb|cross2.in| with the computation goal \verb|ConeDecomposition|. The file \verb|cross2.tri| now looks as follows:
+If you want to access the disjoint decomposition, you must activate the computation goal
+\begin{itemize}
+	\itemtt[ConeDecomposition, -D] .
+\end{itemize}
+As an example we compute \verb|cross2.in| with the computation goal \verb|ConeDecomposition|. The file \verb|cross2.tri| now looks as follows:
 
 \begin{Verbatim}
 2
@@ -1903,7 +1876,7 @@ For our example above we get nothing new since lattice point triangulations of $
 
 \subsubsection{Placing triangulation}\label{PlacingTri}
 
-This is very close to the basic triangulation that Normaliz computes, except that for the basic triangulation Normaliz takes the freedom to reorder the generators and to apply bottom decomnposition if it seems to be useful If you insist on
+This is very close to the basic triangulation that Normaliz computes, except that for the basic triangulation Normaliz takes the freedom to reorder the generators and to apply bottom decomnposition if it seems to be useful. If you insist on
 \begin{itemize}
 	\itemtt[PlacingTriangulation]
 \end{itemize}
@@ -1919,7 +1892,7 @@ For the pulling triangulation,
 \begin{itemize}
 	\itemtt[PullingTriangulation]
 \end{itemize}
-the generators are also inserted in the order given. However, the extension from $P$ to $Q$ follows are different rule: now the new triangulation is formed by taking the convex (or conical) hull of the new generator $x$ and all  faces of the `òld'' triangulation that are in those facets of $P$ which are \emph{invisible} from $x$ and their collection replaces theòld triangulation -- it is indeed a triangulation of $Q$. If $x\in P$, then the invisible facets of $P$ are those that do not contain $x$. One consequence is that the last inserted generator is in all facets of the pulling triangulation. 
+the generators are also inserted in the order given. However, the extension from $P$ to $Q$ follows a different rule: now the new triangulation is formed by taking the convex (or conical) hull of the new generator $x$ and all  faces of the `òld'' triangulation that are in those facets of $P$ which are \emph{invisible} from $x$ and their collection replaces theòld triangulation -- it is indeed a triangulation of $Q$. If $x\in P$, then the invisible facets of $P$ are those that do not contain $x$. One consequence is that the last inserted generator is in all facets of the pulling triangulation. 
 
 For our running example we get
 
@@ -2304,6 +2277,47 @@ module rank = 1
  0 1 0
  1 0 0
 \end{Verbatim}
+
+\subsubsection{Data relative to the original monoid: the nonpointed case}
+
+If original monoid generators are defined, there are two data related to them that must be read with care in the nonpointed case.
+
+First of all, we consider the original monoid generators as being built from the vectors in \verb|cone| or \verb|cone_and_lattice| plus the vectors in \verb|subspace| and additionally the negative of the sum of the latter (as pointed out above).
+
+The test for ``Original monoid is integrally closed'' is correct -- it returns \verb|true| if and only if the original monoid as just defined indeed equals the computed integral closure. (There was a mistake in version~3.0.)
+
+The ``module generators over the original monoid'' only refer to the \emph{image} of the original monoid and the image of the integral closure \emph{modulo the maximal subspace}. They do not take into account that the unit group of the integral closure may not be generated by the original generators. An example in which the lack of integral closedness is located in the unit group (\verb|normface.in|):
+
+\begin{Verbatim}
+	amb_space 5
+	cone 4
+	0 0 0 1 1
+	1 0 0 1 1
+	0 1 0 1 1
+	0 0 1 1 1
+	subspace 4
+	0 0 0 0 1
+	1 0 0 0 1
+	0 1 0 0 1
+	1 1 2 0 1
+\end{Verbatim}
+
+From the output file:
+
+\begin{Verbatim}
+	...
+	dimension of maximal subspace = 4
+	original monoid is not integrally closed  in chosen lattice
+	unit group index = 2
+	...
+	
+	1 lattice points in polytope (Hilbert basis elements of degree 1):
+	0 0 0 1 0
+	...
+	1 module generators over original monoid:
+	0 0 0 0 0
+\end{Verbatim}
+The original monoid is not integrally closed since the unit group of the integral closure is strictly larger than that of the original monoid: the extension has index $2$, as indicated. The quotients modulo the unit groups are equal, as can be seen from the generator over the original monoid or the Hilbert basis (of the integral closure) that is contained in the original monoid.
 
 \subsection{Lattice points in the fundamental parallelepiped}\label{LattPointsFPE}
 
@@ -2724,22 +2738,38 @@ EuclideanAutomorphisms
 
 We get
 \begin{Verbatim}
-Euclidean automorphism group of order 4
-...
-...
-2 permutations of 4 support hyperplanes
+Euclidean automorphism group of order 4 (possibly approximation if very large)
+Integrality not known
+************************************************************************
+2 permutations of 4 vertices of polyhedron
 
-Perm 1: 2 1 4 3
-Perm 2: 1 3 2 4
+perm 1: 2 1 4 3
+perm 2: 3 4 1 2
 
 Cycle decompositions 
 
-Perm 1: (1 2) (3 4) --
-Perm 2: (2 3) --
+perm 1: (1 2) (3 4) --
+perm 2: (1 3) (2 4) --
 
-1 orbits of support hyperplanes
+1 orbits of vertices of polyhedron
 
 Orbit 1 , length 4:  1 2 3 4
+
+************************************************************************
+2 permutations of 4 support hyperplanes
+
+perm 1: 1 3 2 4
+perm 2: 4 2 3 1
+
+Cycle decompositions 
+
+perm 1: (2 3) --
+perm 2: (1 4) --
+
+2 orbits of support hyperplanes
+
+Orbit 1 , length 2:  1 4
+Orbit 2 , length 2:  2 3
 \end{Verbatim}
 Clearly, this rectangle is not a square.
 
@@ -3199,7 +3229,7 @@ It requires inhomogeneous input. Note that it can only be used in the primal alg
 
 \subsection{Singular locus}\label{SingularLocus}
 
-Certain data of affine monoid algebras are accedssuble by purely combinatorial methods. In particular this is true for the singular locus. (See SEction \ref{local_prop}.) It is computed by
+Certain data of affine monoid algebras are accedssuble by purely combinatorial methods. In particular this is true for the singular locus. It is computed by
 \begin{itemize}
 	\itemtt[SingularLocus]
 \end{itemize}

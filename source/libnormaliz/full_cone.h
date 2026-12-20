@@ -1,3 +1,4 @@
+
 /*
  * Normaliz
  * Copyright (C) 2007-2019  Winfried Bruns, Bogdan Ichim, Christof Soeger
@@ -115,7 +116,8 @@ class Full_Cone {
     bool do_Hilbert_basis;
     bool do_deg1_elements;
     bool do_h_vector;
-    bool keep_triangulation;
+    bool export_triangulation;  // to calling cone
+    bool store_simplices; // true as long as simplices m,ust be stored
     bool pulling_triangulation;
     bool keep_triangulation_bitsets;  // convert the triangulation keys into bitsets  and keep them
     bool do_Stanley_dec;
@@ -170,7 +172,8 @@ class Full_Cone {
     bool no_descent_to_facets;  // primal algorithm must be applied to God_Father
     bool do_only_supp_hyps_and_aux;
     bool do_all_hyperplanes;  // controls whether all support hyperplanes must be computed
-    bool use_bottom_points;
+    bool allow_simplex_dec;
+    bool no_subdivision;
     ConeProperties is_Computed;
     bool has_generator_with_common_divisor;
 
@@ -233,7 +236,8 @@ class Full_Cone {
     list<SHORTSIMPLEX<Integer>> Triangulation;  // triangulation of cone
     vector<pair<dynamic_bitset, dynamic_bitset>> Triangulation_ind;  // the same, but bitsets instead of keys
     list<SHORTSIMPLEX<Integer>> TriangulationBuffer;                 // simplices to evaluate
-    list<SimplexEvaluator<Integer>> LargeSimplices;                  // Simplices for internal parallelization
+    list<SimplexEvaluator<Integer>> LargeSimplices;                  // Simplices for dec  into smaller simplices
+    list<SimplexEvaluator<Integer>> LargeSimplicesBuffer;            // temporyry storage
     Integer detSum;                                                  // sum of the determinants of the simplices
     list<STANLEYDATA_int> StanleyDec;                                // Stanley decomposition
     vector<Integer>
@@ -292,7 +296,7 @@ class Full_Cone {
     bool is_pyramid;                        // false for top cone
     long top_last_to_be_inserted;           // used for signed dec to avoid storage of hyperplanes that are not needed
     bool pyramids_for_last_built_directly;  // ditto
-    bool recursion_allowed;                 // to allow or block recursive formation of pyramids
+    bool subpyramids_allowed;                 // to allow or block recursive formation of pyramids
     bool multithreaded_pyramid;             // indicates that this cone is computed in parallel threads
     bool tri_recursion;                     // true if we have gone to pyramids because of triangulation
 
@@ -461,6 +465,7 @@ class Full_Cone {
     void prepare_old_candidates_and_support_hyperplanes();
     void evaluate_triangulation();
     void evaluate_large_simplices();
+    void evaluate_large_simplices_inner(long round);
     void evaluate_large_simplex(size_t j, size_t lss);
     void transfer_triangulation_to_top();
     void primal_algorithm();
@@ -579,7 +584,8 @@ class Full_Cone {
     mpq_class getMultiplicity() const;
     Integer getShift() const;
     size_t getModuleRank() const;
-    const Matrix<Integer>& getGenerators() const;
+    const Matrix<Integer>& getInputGenerators() const;
+    const Matrix<Integer>& getAllGenerators() const;
     vector<bool> getExtremeRays() const;
     size_t getNrExtremeRays() const;
     Matrix<Integer> getSupportHyperplanes() const;

@@ -20,6 +20,8 @@ EXTRA_DIST =					\
 	A643.in					\
 	B4.in					\
 	baby.in					\
+	C6_0.in					\
+	SWb2_hom.in				\
 	both_precomputed.in			\
 	ChineseRemainder.in			\
 	ChF_2_64.in				\
@@ -52,6 +54,7 @@ EXTRA_DIST =					\
 	IntClMonIdSupp.in			\
 	IsEmpty.in				\
 	IsNonEmpty.in				\
+	Jupiter.in				\
 	MonIdeal.in				\
 	NonCMDiv.in				\
 	NumSemi.in				\
@@ -75,6 +78,7 @@ EXTRA_DIST =					\
 	hickerson-18.in				\
 	hickerson-18plus1.in			\
 	huge.in					\
+	hyper_crit.in					\
 	j462.in					\
 	knapsack_11_60.in			\
 	lo6.in					\
@@ -83,6 +87,7 @@ EXTRA_DIST =					\
 	no_open_facet.in			\
 	normface.in				\
 	open_facet.in				\
+	overflow.in				\
 	pentagon.in				\
 	pedro2.in				\
 	poly_hom_const.in			\
