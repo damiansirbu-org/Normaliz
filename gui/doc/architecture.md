@@ -22,7 +22,7 @@ The engine is called in process, not via the CLI:
     .in text  ->  readNormalizInput<mpq_class>  ->  InputMap
               |   (NumberFieldInputException -> re-parse as renf_elem_class)
               ->  Cone<mpz_class> or Cone<renf_elem_class>
-              ->  ConeProperties (checkboxes + goals typed in the editor)
+              ->  OptionsHandler (controls as CLI flags + goals typed in the editor)
               ->  cone.compute(props)   [+ modifyCone for add_* input, as the CLI]
               ->  Output::write_files into a per-run QTemporaryDir
               ->  .out text (+ side files: .tri, .aut, ...) in the output pane
@@ -41,8 +41,8 @@ afterwards; the `.out` text plus any side files are shown in the output pane.
 ## Threading
 
 `compute()` can run for a long time. It runs off the GUI thread via
-`QtConcurrent::run`; the UI updates on `QFutureWatcher::finished`. The Compute
-button is disabled while a computation is in flight, so the window never blocks.
+`QtConcurrent::run`; the UI updates on `QFutureWatcher::finished`. The Run
+action is disabled while a computation is in flight, so the window never blocks.
 
 ## Error handling
 
@@ -53,7 +53,7 @@ struct; errors are shown as text in the output pane, never as a crash.
 
 ## Build and packaging
 
-Local build: MSYS2 / MINGW64, `cmake -G Ninja` + `cmake --build`. A post-build
+Local build: MSYS2 (UCRT64 for x64, CLANGARM64 for ARM; MSYS2 is retiring MINGW64), `cmake -G Ninja` + `cmake --build`. A post-build
 step runs `scripts/win-deploy.sh`, which calls `windeployqt` and copies every
 transitive MinGW DLL next to the exe, so the binary runs standalone (double
 click) without MSYS2 on PATH. On Windows the target is built with the WIN32

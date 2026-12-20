@@ -30,16 +30,16 @@ Legend: [x] done, [~] partial, [ ] todo, [-] not applicable by design.
 
 | jNormaliz | Status | Notes |
 |---|---|---|
-| Run | [x] | Compute button, in-process |
+| Run | [x] | Run action (toolbar + Normaliz menu, F5), in-process |
 | Stop | [x] | cancels via nmz_interrupted (InterruptException) |
 
 ## Toolbar
 
 | jNormaliz | Status | Notes |
 |---|---|---|
-| Algorithm box | [x] | Default / Primal / Dual (PrimalMode/DualMode) |
-| Computational mode box | [x] | Goals only / DefaultMode |
-| Precision box | [x] | Default / BigInt |
+| Algorithm box | [x] | Automatic / Primal -P / Dual -d / Project-and-lift -j / floating point -J / Approximation -r (the five exclusive algorithms) |
+| Computational mode box | [x] | replaced by the engine itself: no goal -> DefaultMode (as the CLI); DefaultMode is also a goal checkbox |
+| Precision box | [x] | Automatic / BigInt (-B) |
 
 ## Tabbed panel
 
@@ -81,7 +81,7 @@ Legend: [x] done, [~] partial, [ ] todo, [-] not applicable by design.
 ## Computation goals
 
 jNormaliz drives these through the mode box; we expose them as checkboxes.
-25 goals are offered as checkboxes (a convenience subset). Any of libnormaliz's
+27 goals are offered as checkboxes, grouped as in the manual (a convenience subset). Any of libnormaliz's
 ~150 ConeProperties can also be requested by typing its name in the .in editor,
 exactly like the CLI; the full Normaliz output (all computed properties,
 including side files like the triangulation) is shown.

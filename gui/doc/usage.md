@@ -60,9 +60,11 @@ and flags the output is byte-identical to the `normaliz` CLI's `.out`.
 
 ## Build from source
 
-MSYS2 / MINGW64, packages:
-`mingw-w64-x86_64-{toolchain,cmake,ninja,qt6-base,gmp,mpfr,nauty,boost}` plus
-`make` and `diffutils`.
+MSYS2 UCRT64 (x64) or CLANGARM64 (ARM); MSYS2 is retiring MINGW64 and has
+already dropped nauty, FLINT and Boost from it. Packages, with the environment's
+prefix (`mingw-w64-ucrt-x86_64` or `mingw-w64-clang-aarch64`):
+`<prefix>-{make,toolchain,cmake,ninja,qt6-base,gmp,mpfr,flint,boost,nsis}` plus
+`make`, `diffutils` and `m4`.
 
 The GUI compiles with `ENFNORMALIZ`, so `libnormaliz.a` MUST be the full build
 (nauty + e-antic + CoCoALib) - a NAKED archive has a different `Cone` layout
@@ -70,6 +72,7 @@ and does not link.
 
     # 1. optional libraries into <repo>/local (once), from repo root
     export OSTYPE=msys NMZ_PREFIX="$PWD/local"
+    ./install_scripts_opt/install_nmz_nauty.sh      # nauty 2.9.1 (no MSYS2 package)
     ./install_scripts_opt/install_nmz_flint.sh      # pinned FLINT 3.3.1
     ./install_scripts_opt/install_nmz_e-antic.sh    # e-antic 2.1.0
     ./install_scripts_opt/install_nmz_cocoa.sh      # CoCoALib
@@ -82,7 +85,7 @@ and does not link.
 
     # 3. gui
     cd ../gui
-    cmake -G Ninja -B build -DCMAKE_PREFIX_PATH=/mingw64
+    cmake -G Ninja -B build -DCMAKE_PREFIX_PATH="$MINGW_PREFIX"
     cmake --build build
     ./build/normaliz-gui.exe
 

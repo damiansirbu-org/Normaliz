@@ -20,8 +20,8 @@ rendering, Run/Stop off-thread, and cross-platform installers
 
 ## Build
 
-MSYS2 / MINGW64. See `doc/usage.md` for the full steps.
+MSYS2 UCRT64 (x64) or CLANGARM64 (ARM). See `doc/usage.md` for the full steps.
 
-    cmake -G Ninja -B build -DCMAKE_PREFIX_PATH=/mingw64
+    cmake -G Ninja -B build -DCMAKE_PREFIX_PATH="$MINGW_PREFIX"
     cmake --build build
     ./build/normaliz-gui.exe
