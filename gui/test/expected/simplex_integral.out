@@ -1,0 +1,43 @@
+3 extreme rays
+3 support hyperplanes
+
+embedding dimension = 4
+rank = 3
+external index = 1
+internal index = 1
+
+size of triangulation   = 1
+resulting sum of |det|s = 1
+
+grading:
+0 0 0 1 
+
+degrees of extreme rays:
+1:3  
+
+multiplicity = 1
+
+integral = 1/120
+integral (float) = 0.00833333333333
+integral (euclidean) = 0.0144337567297
+
+***********************************************************************
+
+3 extreme rays:
+ 0 0 1 1
+ 0 1 0 1
+ 1 0 0 1
+
+3 support hyperplanes:
+ 0 0 1 0
+ 0 1 0 0
+ 1 0 0 0
+
+1 equations:
+ 1 1 1 -1
+
+3 basis elements of generated  lattice:
+ 1 0 0 1
+ 0 1 0 1
+ 0 0 1 1
+

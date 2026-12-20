@@ -18,6 +18,8 @@ BUILD*
 
 # ignore normaliz output files
 *.out
+# ...except the GUI test references, which are the expected results
+!gui/test/expected/*.out
 *.intOut
 *.gen
 *.egn
