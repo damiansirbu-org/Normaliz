@@ -53,6 +53,7 @@ ifneq ($(MSYS_NATIVE),)
     CXXFLAGS += -mnop-fun-dllimport # gcc only
   else
     CXX = clang++ # the clang environments ship no g++
+    PTHREADFLAGS = -lpthread # static FLINT uses pthreads; clang does not add them
   endif
   EXENAME = normaliz.exe
   # MPFRLIB = -lmpfr.dll # if used will link against true dll
@@ -129,6 +130,7 @@ else
 endif ## NAKED
 
 LINKFLAGS +=  $(COCOAFLAGS) $(EANTICFLAGS) $(FLINTFLAGS) $(NAUTYFLAGS) $(HASHLIBRARYFLAGS)  $(GMPFLAGS) $(PERFFLAGS) $(STRIP_FLAGS)
+LINKFLAGS += $(PTHREADFLAGS) # gui branch: set in the MSYS2 clang environments
 
 #$(PERFFLAGS)
 ## -lprofiler -lunwind -llzma

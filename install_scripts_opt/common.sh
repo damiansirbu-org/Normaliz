@@ -37,6 +37,11 @@ if [ "$OSTYPE" == "msys" ]; then
 		export CXX=clang++
 		export CC=clang
 	fi
+	# Static FLINT uses pthreads, which clang does not link by itself
+	# (undefined pthread_* in e-antic's configure test, run 50707025544).
+	if [[ "$MSYSTEM" == CLANG* ]]; then
+		export LIBS="${LIBS} -lpthread"
+	fi
 fi
 
 if [ "x$NMZ_PREFIX" != x ]; then
