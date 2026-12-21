@@ -71,10 +71,6 @@ jobs:
           export OSTYPE=msys
           export NMZ_PREFIX="$PWD/local"
           ./install_scripts_opt/install_nmz_nauty.sh
-          # A static MPFR of our own: MSYS2's libmpfr.a expects the GMP DLL
-          # (undefined __imp___gmp* when linking the static normaliz,
-          # run 50691169264). Linux and macOS build MPFR the same way.
-          ./install_scripts_opt/install_nmz_mpfr.sh
           # The pinned FLINT 3.3.1 on every platform: e-antic 2.1.0 does not
           # compile against the newer MSYS2 FLINT (conflicting declarations,
           # run 50690020174). On Windows ARM the script replaces FLINT's
@@ -87,6 +83,12 @@ jobs:
             exit 1
           }
           ./install_scripts_opt/install_nmz_cocoa.sh
+          # A static MPFR of our own, built last: MSYS2's libmpfr.a expects the
+          # GMP DLL (undefined __imp___gmp* in the static normaliz link, run
+          # 50691169264). Built before e-antic it breaks the e-antic DLL link
+          # (libtool links no static-only library into a DLL; undefined mpfr_*
+          # in run 50701038395); built last, only the static normaliz picks it.
+          ./install_scripts_opt/install_nmz_mpfr.sh
 
       - name: Build libnormaliz.a (nauty + e-antic + CoCoA)
         run: |
