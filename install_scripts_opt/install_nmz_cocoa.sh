@@ -51,6 +51,11 @@ else # pre release version for MSYS
 	       -e 's/((long)((A)\[-1\]))/((intptr_t)((A)[-1]))/' \
 	       -e '1i #include <stdint.h>' \
 	       src/AlgebraicCore/TmpHilbertDir/eterms.h
+	# Debug printouts cast pointers to long as well; long long is 64 bit on
+	# every target (only printf arguments change).
+	sed -i 's/(long)/(long long)/g' \
+	       src/AlgebraicCore/TmpFactorDir/jalloc.c \
+	       src/AlgebraicCore/TmpFactorDir/debug_malloc.c
 	cd ..
 fi
 
