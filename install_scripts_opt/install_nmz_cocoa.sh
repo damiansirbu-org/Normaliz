@@ -44,6 +44,13 @@ else # pre release version for MSYS
 	cp ../../../install_scripts_opt/cocoa_patches/SignalWatcher.C src/AlgebraicCore
 	cp ../../../install_scripts_opt/cocoa_patches/SignalWatcher.H include/CoCoA
 	cp ../../../install_scripts_opt/cocoa_patches/configure .
+	# Lengths stored in pointer slots are read back through a cast to long,
+	# which is 32 bit on 64-bit Windows: clang rejects the truncating cast
+	# (TmpToric.C, Windows ARM). intptr_t is pointer-sized on every target.
+	sed -i -e 's/((long)((A)\[0\]))/((intptr_t)((A)[0]))/' \
+	       -e 's/((long)((A)\[-1\]))/((intptr_t)((A)[-1]))/' \
+	       -e '1i #include <stdint.h>' \
+	       src/AlgebraicCore/TmpHilbertDir/eterms.h
 	cd ..
 fi
 
