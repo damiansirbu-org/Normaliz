@@ -78,9 +78,9 @@ jobs:
           ./install_scripts_opt/install_nmz_flint.sh
           # On failure, show why: e-antic's configure log and the FLINT archive.
           ./install_scripts_opt/install_nmz_e-antic.sh || {
-            # The last configure test that ran, with its compiler output (the
-            # log continues with a variable dump, cut at its first "## --" line).
-            awk '/^## -+ ##$/ { printf "%s", b; exit } /^configure:[0-9]+: checking/ { b = "" } { b = b $0 "\n" }' \
+            # The last configure test that ran, with its compiler output: the
+            # tests sit between the log header and the "Cache variables" dump.
+            awk '/^## Cache variables\. ##$/ { printf "%s", b; exit } /^configure:[0-9]+: checking/ { b = "" } { b = b $0 "\n" }' \
               nmz_opt_lib/E-ANTIC_source/e-antic-2.1.0/libeantic/config.log
             exit 1
           }
