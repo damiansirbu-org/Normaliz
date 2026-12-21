@@ -22,7 +22,14 @@ out="${PARITY_OUT:-$(mktemp -d)}"
 mkdir -p "$out"
 
 # Native Windows programs need Windows paths; elsewhere paths pass unchanged.
-native() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
+# Decided by the system the script runs on: under WSL a Windows cygpath.exe is
+# reachable through the Windows PATH and would turn Linux paths into C:\...
+native() {
+    case "$(uname -s)" in
+        MINGW*|MSYS*|CYGWIN*) cygpath -w "$1" ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
 # Compare text, ignoring CR and leading / trailing empty lines. Plain awk: the
 # same on GNU and BSD (macOS) systems, where a GNU sed script came out empty.
 norm() {

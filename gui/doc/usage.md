@@ -13,9 +13,11 @@ The package is self-contained; no separate Qt or GMP install is required.
 Installers exist for x64 and ARM on all three systems.
 
 Linux: the AppImage needs glibc 2.39 or newer (Ubuntu 24.04, Debian 13,
-Fedora 40 and later) and the system's OpenGL library, which an AppImage never
-bundles because it must match the graphics driver. Desktop installations have
-it; on a minimal system install it first (Ubuntu / Debian: `libopengl0`).
+Fedora 40 and later) plus a few system libraries that an AppImage leaves to the
+host: OpenGL, which must match the graphics driver, and the X11 session
+libraries. Desktop installations have them; on a minimal system install them
+first (Ubuntu / Debian: `libopengl0 libsm6 libice6`). Verified on Ubuntu 24.04
+(WSL2 + WSLg): with these installed, 26 of 26 test cases pass.
 
 ## Window
 
