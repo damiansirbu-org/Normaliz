@@ -78,4 +78,13 @@ if [ "$OSTYPE" == "msys" ]; then
 		echo "Restoring libmpfr.la and libflint.a"
 		cp ${PREFIX}/lib/hide/* ${PREFIX}/lib
 	fi
+	# Where libtool built e-antic static only (Windows ARM: "undefined symbols
+	# not allowed ... building static only"), its headers still declare the API
+	# dllimport, and the normaliz link fails on __imp_ symbols. Without a DLL,
+	# make the import attribute empty in the installed header.
+	if ! ls ${PREFIX}/bin/libeantic*.dll >/dev/null 2>&1; then
+		echo "e-antic is static only: dropping dllimport from its installed header"
+		sed -i 's/^#define LIBEANTIC_LIBRARY_IMPORT __declspec(dllimport)$/#define LIBEANTIC_LIBRARY_IMPORT/' \
+			${PREFIX}/include/e-antic/local.h
+	fi
 fi
