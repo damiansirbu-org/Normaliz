@@ -127,6 +127,12 @@ if(OpenMP_CXX_FOUND)
     target_link_libraries(normaliz-gui PRIVATE OpenMP::OpenMP_CXX)
 endif()
 
+# Static FLINT uses pthreads; clang on Windows (MSYS2 CLANGARM64) does not link
+# them by itself (the classic Makefile adds -lpthread there for the same reason).
+if(WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_link_libraries(normaliz-gui PRIVATE pthread)
+endif()
+
 # Windows: psapi provides GetProcessMemoryInfo for the status-bar memory gauge.
 if(WIN32)
     target_link_libraries(normaliz-gui PRIVATE psapi)
