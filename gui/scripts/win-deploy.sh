@@ -20,13 +20,15 @@ for d in "$script_dir/../../local/bin"/libeantic*.dll; do
 done
 
 cd "$dir"
-# DLLs of the active MSYS2 environment (/ucrt64, /clangarm64, /mingw64), as ldd
-# prints them.
-env_bin="/$(basename "${MINGW_PREFIX:-/mingw64}")/bin/"
+# Dependencies are read from each file's import table (objdump -p: "DLL Name:"),
+# not with ldd: ldd starts the program, which hung on Windows ARM, where the
+# MSYS2 tools run emulated (run 50717358184). A name found in the active MSYS2
+# environment's bin directory (/ucrt64, /clangarm64, /mingw64) is copied;
+# system DLLs (KERNEL32, ...) are not there and are skipped.
+env_bin="$(cygpath -u "${MINGW_PREFIX:-/mingw64}")/bin"
 copy_deps() {
-    ldd "$1" 2>/dev/null | grep -oiE "${env_bin}[^ ]+\.dll" | while read -r m; do
-        n="$(basename "$m")"
-        if [ ! -f "./$n" ]; then cp "$m" . && copy_deps "$n"; fi
+    objdump -p "$1" 2>/dev/null | sed -n 's/^[[:space:]]*DLL Name: //p' | tr -d '\r' | while read -r n; do
+        if [ -f "$env_bin/$n" ] && [ ! -f "./$n" ]; then cp "$env_bin/$n" . && copy_deps "$n"; fi
     done
 }
 
