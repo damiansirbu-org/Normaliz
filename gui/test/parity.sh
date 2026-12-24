@@ -104,6 +104,37 @@ run_case rational_ignore   "$ex/rational.in"             ""              eq   "-
 run_case 3x3magic_BigInt   "$ex/3x3magic.in"             "HilbertSeries" eq   "-B"
 run_case 3x3magic_allfiles "$ex/3x3magic.in"             "HilbertBasis"  eq   "-a"
 
+# Refused combinations: the Run action names the pairs the engine rejects.
+# `--conflicts <out> [flags]` writes them one per line; joined here with ";".
+cpass=0; cfail=0
+# name  expected-pairs  flags
+conflict_case() {
+    local name="$1" expect="$2" flags="$3"
+    local file="$out/$name.conflicts" got
+    rm -f "$file"
+    # shellcheck disable=SC2086
+    "$gui" --conflicts "$(native "$file")" $flags >/dev/null 2>&1
+    if [ ! -f "$file" ]; then
+        cfail=$((cfail + 1)); printf 'FAIL  %-20s %s - no output\n' "$name" "$flags"
+        return
+    fi
+    got="$(tr -d '\r' < "$file" | paste -sd ';' -)"
+    if [ "$got" = "$expect" ]; then
+        cpass=$((cpass + 1)); printf 'PASS  %-20s %s\n' "$name" "$flags"
+    else
+        cfail=$((cfail + 1)); printf 'FAIL  %-20s %s - named "%s", expected "%s"\n' "$name" "$flags" "$got" "$expect"
+    fi
+}
+conflict_case c_bottom_keep   "--BottomDecomposition --KeepOrder"   "--BottomDecomposition --KeepOrder"
+conflict_case c_dual_primal   "--DualMode --PrimalMode"             "--DualMode --PrimalMode"
+conflict_case c_descent_symm  "--Descent --Symmetrize"              "--Descent --Symmetrize"
+conflict_case c_descent_sign  "--Descent --SignedDec"               "--Descent --SignedDec"
+conflict_case c_proj_float    "--Projection --ProjectionFloat"      "--Projection --ProjectionFloat"
+conflict_case c_symm_nosymm   "--Symmetrize --NoSymmetrization"     "--Symmetrize --NoSymmetrization"
+conflict_case c_among_others  "--BottomDecomposition --KeepOrder"   "--HilbertBasis --DualMode --BottomDecomposition --BigInt --KeepOrder -a"
+conflict_case c_three_algos   "--DualMode --PrimalMode;--DualMode --Projection;--PrimalMode --Projection" "--DualMode --PrimalMode --Projection"
+conflict_case c_valid         ""                                    "--DualMode --KeepOrder --HilbertBasis"
+
 if [ -n "${SHOTS:-}" ]; then
     mkdir -p "$SHOTS"
     i=0
@@ -120,4 +151,5 @@ fi
 
 echo "-----"
 echo "PASS=$pass FAIL=$fail (results in $out)"
-exit "$fail"
+echo "CONFLICTS PASS=$cpass FAIL=$cfail"
+exit "$((fail + cfail))"

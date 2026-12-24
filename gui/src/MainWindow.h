@@ -7,6 +7,7 @@
 #include <QElapsedTimer>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 class QPlainTextEdit;
@@ -41,6 +42,10 @@ public:
     // given, receives the Console tab's log of the run.
     static std::string runHeadless(const std::string& inputText, const std::vector<std::string>& flags,
                                    std::string* console = nullptr);
+
+    // The pairs among `flags` that libnormaliz refuses together; the Run action
+    // names them in its refusal (also the hidden `--conflicts <out> [flags]`).
+    static std::vector<std::pair<std::string, std::string>> conflictingFlags(const std::vector<std::string>& flags);
 
     // Demo/screenshot hook: load input, run the real compute path, screenshot
     // the Output tab and quit. Used by main.cpp's hidden --demo flag.

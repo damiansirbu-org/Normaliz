@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(normaliz-gui VERSION 0.7.0 LANGUAGES CXX)   # keep in sync with installer/*.nsi and CHANGELOG
+project(normaliz-gui VERSION 0.7.1 LANGUAGES CXX)   # keep in sync with installer/*.nsi and CHANGELOG
 
 set(CMAKE_CXX_STANDARD 17)   # Qt 6 requires C++17
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

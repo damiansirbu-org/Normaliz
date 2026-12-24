@@ -234,6 +234,19 @@ int main(int argc, char** argv) {
         }
     }
 
+    // Hidden: `--conflicts <out> [normaliz flags...]` writes the pairs of flags
+    // the engine refuses together, one pair per line, and exits. Tests what the
+    // Run action names in its refusal, without a window.
+    for (int i = 1; i + 1 < argc; ++i) {
+        if (std::string(argv[i]) == "--conflicts") {
+            std::vector<std::string> flags(argv + i + 2, argv + argc);
+            std::ofstream outFile(argv[i + 1]);
+            for (const auto& p : MainWindow::conflictingFlags(flags))
+                outFile << p.first << ' ' << p.second << '\n';
+            return 0;
+        }
+    }
+
     MainWindow w;
     w.resize(900, 800);
     w.show();

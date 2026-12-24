@@ -278,6 +278,30 @@ const std::vector<FlagDef>& flagTable() {
     return t;
 }
 
+// How a run flag reads in the window: the control's label, where it sits and
+// the flag itself. Used to name the options a refusal is about.
+QString describeFlag(const std::string& flag) {
+    const QString f = QString::fromStdString(flag);
+    for (const GoalDef& g : goalTable())
+        if (flag == "--" + toString(g.prop))
+            return QString("%1 (Input tab, goals, %2)").arg(QString(g.label), f);
+    for (const AlgoDef& a : algoTable())
+        if (*a.prop && flag == std::string("--") + a.prop)
+            return QString("Algorithm: %1 (toolbar, %2)").arg(QString(a.label), f);
+    if (flag == "--BigInt")
+        return QString("Precision: Infinite (toolbar, %1)").arg(f);
+    for (const VariantDef& v : variantTable()) {
+        if (flag == std::string("--") + v.force)
+            return QString("%1: Force (Options tab, %2)").arg(QString(v.label), f);
+        if (flag == std::string("--") + v.block)
+            return QString("%1: Block (Options tab, %2)").arg(QString(v.label), f);
+    }
+    for (const FlagDef& d : flagTable())
+        if (flag == std::string("--") + d.prop)
+            return QString("%1 (Options tab, %2)").arg(QString(d.label), f);
+    return f;
+}
+
 // Algebraic (real embedded number field) input runs on Cone<renf_elem_class>,
 // where only part of the goals make sense. Ask the engine's own check
 // (ConeProperties::check_Q_permissible, the one Cone::compute enforces) per
@@ -1109,6 +1133,30 @@ std::string MainWindow::runHeadless(const std::string& inputText, const std::vec
     return r.text;
 }
 
+// The pairs among `flags` that the engine refuses together. The engine has one
+// message for every pair (cone_property.cpp:1002), so each pair is put to the
+// same check on its own; the rule stays the engine's, no table is kept here.
+std::vector<std::pair<std::string, std::string>> MainWindow::conflictingFlags(const std::vector<std::string>& flags) {
+    std::vector<std::pair<std::string, std::string>> pairs;
+    for (size_t i = 0; i < flags.size(); ++i) {
+        for (size_t j = i + 1; j < flags.size(); ++j) {
+            OptionsHandler probe;
+            try {
+                probe.handle_commandline({"normaliz", flags[i], flags[j]});
+            } catch (const std::exception&) {
+                continue;   // not a flag the handler knows: no pair to name
+            }
+            try {
+                ConeProperties cps = probe.getToCompute();
+                cps.check_conflicting_variants();
+            } catch (const BadInputException&) {
+                pairs.emplace_back(flags[i], flags[j]);
+            }
+        }
+    }
+    return pairs;
+}
+
 void MainWindow::startCompute() {
     if (watcher_.isRunning()) return;
     Request req;
@@ -1126,8 +1174,12 @@ void MainWindow::startCompute() {
         ConeProperties cps = probe.getToCompute();
         cps.check_conflicting_variants();
     } catch (const std::exception& e) {
-        QMessageBox::warning(this, "Normaliz",
-                             QString("These options cannot be combined:\n%1").arg(e.what()));
+        // The engine's message names no option, so name the pairs it refuses.
+        QString text = "These options cannot be combined:\n";
+        for (const auto& p : conflictingFlags(req.flags))
+            text += QString("\n  %1\n  %2\n").arg(describeFlag(p.first), describeFlag(p.second));
+        text += QString("\nNormaliz: %1").arg(e.what());
+        QMessageBox::warning(this, "Normaliz", text);
         return;
     }
 

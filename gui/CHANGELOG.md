@@ -3,6 +3,22 @@
 All notable changes to the Normaliz GUI are documented here.
 Format based on Keep a Changelog; versions track the GUI, not Normaliz.
 
+## [0.7.1] - 2026-12-24
+
+From the manual test of 0.7.0 on Windows (all seven steps passed).
+
+### Changed
+- A refused combination now names the options that conflict, each with its
+  label, its place in the window and its flag, above the engine's message. The
+  engine has one message for every pair (cone_property.cpp:1002), so 0.7.0 did
+  not say which options were meant. The pairs come from the engine's own
+  `check_conflicting_variants`, asked pair by pair; no table is kept in the GUI.
+
+### Added
+- Hidden `--conflicts <out> [flags]` writes the refused pairs, one per line.
+  `gui/test/parity.sh` checks nine combinations with it, besides the 26 parity
+  cases.
+
 ## [0.7.0] - 2026-12-21
 
 Feedback of Prof. B. Ichim (2026-08-02): jNormaliz layout, a working live
