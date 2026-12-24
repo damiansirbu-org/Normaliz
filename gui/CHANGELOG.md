@@ -3,7 +3,7 @@
 All notable changes to the Normaliz GUI are documented here.
 Format based on Keep a Changelog; versions track the GUI, not Normaliz.
 
-## [0.7.0] - 2026-12-20
+## [0.7.0] - 2026-12-21
 
 Feedback of Prof. B. Ichim (2026-08-02): jNormaliz layout, a working live
 console, dynamic font size, and run options faithful to the current engine,
@@ -38,6 +38,28 @@ note).
   needs glibc 2.39+ and the system OpenGL library (`libopengl0`).
 - `download.sh` no longer requires `shasum`; the MSYS2 clang environments use
   clang for the optional libraries.
+- The GUI links the nauty the engine was compiled against: CMake found the
+  older MSYS2 nauty first, and the automorphism case aborted on a nauty version
+  mismatch.
+- Static Windows build: the engine, CoCoALib, FLINT and e-antic compile with
+  `GMP_STATICLIB` in MSYS2 (the UCRT64 `gmp.h` declares GMP dllimport
+  otherwise), and MPFR is built from source, last, because the MSYS2 static
+  MPFR expects the GMP DLL.
+- Windows ARM (clang): the pinned FLINT 3.3.1 is built without `ld -r` (one
+  archive per directory, collected with `llvm-ar`); pthreads are linked
+  explicitly for the static FLINT, in the optional libraries and in the GUI; a
+  static-only e-antic is declared without dllimport; the CoCoALib prerelease
+  for MSYS2 is patched where it casts pointers to `long` (`eterms.h`,
+  `jalloc.c`, `debug_malloc.c`).
+- `win-deploy.sh` reads each file's import table with `objdump` instead of
+  `ldd`, which starts the program and hung for half an hour on Windows ARM. On
+  x64 it bundles the same 49 DLLs as before.
+- The Intel macOS job installs the official Qt 6.8.3 binaries: Homebrew could
+  not install Qt on that runner.
+- `parity.sh` normalizes outputs with plain awk (the GNU sed script produced
+  nothing on macOS, so every case failed) and converts paths only under MSYS2
+  (under WSL a reachable `cygpath` turned Linux paths into Windows ones).
+- Installer builds are skipped for documentation-only pushes.
 
 ### Changed
 - Layout as in jNormaliz: one tabbed panel Input | Output | Console | Options;
